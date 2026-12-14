@@ -4,8 +4,8 @@ import { callGeminiJson } from '../../../lib/gemini';
 // Runs on the server, so the API key never reaches the phone.
 export async function POST(request) {
   const body = await request.json();
-  const { before, after, choreId } = body;
-  const chore = CHORES.find((c) => c.id === choreId);
+  const { before, after, choreId, choreMeta, demoStage } = body;
+  const chore = CHORES.find((c) => c.id === choreId) || (choreMeta?.id ? choreMeta : null);
   if (!chore || !before || !after) {
     return Response.json({ error: 'Missing chore or photo' }, { status: 400 });
   }
@@ -53,7 +53,26 @@ Reply ONLY in JSON:
   try {
     const res = await callGeminiJson({ prompt, images: [before, after] });
     if (res.simulated) {
-      const score = 90;
+      // Allow live hackathon demos to showcase the AI Coach catching partial work!
+      if (demoStage === 'partial') {
+        const score = Math.max(45, winScore - 18);
+        const damage = Math.round((score / 100) * maxHp);
+        return Response.json({
+          same_spot: true,
+          score,
+          damage,
+          comment: `${chore.monster} staggered, but spotted an unfinished corner!`,
+          coach_tip: `Almost there! Straighten the crooked item on the right to land a finishing blow on ${chore.monster}.`,
+          remaining_tasks: [
+            `Fix crooked corner on ${chore.name.toLowerCase()}`,
+            'Tuck/clear the final stray item and snap again',
+          ],
+          diary_entry: null,
+          simulated: true,
+        });
+      }
+
+      const score = 92;
       const damage = Math.round((score / 100) * maxHp);
       return Response.json({
         same_spot: true,
@@ -62,7 +81,9 @@ Reply ONLY in JSON:
         comment: 'Simulated strike! Add GEMINI_API_KEY in .env.local for live photo judging.',
         coach_tip: `Clean sweep on ${chore.name.toLowerCase()} — zero crooked corners left!`,
         remaining_tasks: [],
-        diary_entry: chore.defaultDiary,
+        diary_entry:
+          chore.defaultDiary ||
+          `Dear Diary: Defeated at ${chore.name.toLowerCase()} in record time. Unacceptable.`,
         simulated: true,
       });
     }
@@ -89,7 +110,7 @@ Reply ONLY in JSON:
         : Array.isArray(out.remaining_tasks)
           ? out.remaining_tasks.slice(0, 3).map(String)
           : [],
-      diary_entry: won ? String(out.diary_entry || chore.defaultDiary) : null,
+      diary_entry: won ? String(out.diary_entry || chore.defaultDiary || '') : null,
       simulated: false,
     });
   } catch (e) {

@@ -1,18 +1,26 @@
 'use client';
 import { useEffect, useRef, useState } from 'react';
+import BossVisual from './BossVisual';
 import Camera from './Camera';
 import MessOverlay, { ACCESSORY_META } from './MessOverlay';
+import { generateDemoPhoto } from '../lib/demoPhotos';
 import { hitSound, missSound, uiSound, winSound } from '../lib/sound';
 
 export default function Quest({
   chore,
   difficulty,
+  gearBonuses,
+  combo = 0,
   soundOff,
   onBefore,
   onWin,
   onFail,
   onExit,
 }) {
+  const effectiveWinScore = Math.max(60, difficulty.winScore - (gearBonuses?.thresholdReduction || 0));
+  const totalSeconds = difficulty.questSeconds + (gearBonuses?.extraSeconds || 0);
+  const comboMultiplier = Math.min(1.6, 1 + combo * 0.15);
+
   const [before, setBefore] = useState(null);
   const [after, setAfter] = useState(null);
   const [result, setResult] = useState(null);
@@ -30,12 +38,12 @@ export default function Quest({
   const [voiceIdx, setVoiceIdx] = useState(0);
   const [voiceOn, setVoiceOn] = useState(true);
 
-  const [left, setLeft] = useState(difficulty.questSeconds);
+  const [left, setLeft] = useState(totalSeconds);
   const [earned, setEarned] = useState(0);
   const [strikeKey, setStrikeKey] = useState(0);
   const startedAtRef = useRef(null);
 
-  const won = Boolean(result?.same_spot && result.score >= difficulty.winScore);
+  const won = Boolean(result?.same_spot && result.score >= effectiveWinScore);
   const damage = result?.same_spot
     ? (result.damage ?? Math.round((result.score / 100) * maxHp))
     : 0;
@@ -72,7 +80,6 @@ export default function Quest({
     };
   }, []);
 
-  // Countdown timer once before photo is captured
   useEffect(() => {
     if (!before || won) return;
     const end = Date.now() + left * 1000;
@@ -83,7 +90,6 @@ export default function Quest({
     return () => clearInterval(id);
   }, [before, won]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Monster voice cycling while player works
   useEffect(() => {
     if (!before || won || !voices.length) return;
     const id = setInterval(() => {
@@ -111,6 +117,7 @@ export default function Quest({
           action: 'before',
           before: photo,
           choreId: chore.id,
+          choreMeta: chore,
           hpMultiplier: difficulty.hpMultiplier,
         }),
       });
@@ -118,22 +125,22 @@ export default function Quest({
       if (res.ok) {
         setMaxHp(data.maxHp || baseHp);
         setMessLevel(data.messLevel || 5);
-        setMessItems(data.messItems || chore.defaultMess);
-        setAccessories(data.accessories || chore.defaultAccessories);
+        setMessItems(data.messItems || chore.defaultMess || []);
+        setAccessories(data.accessories || chore.defaultAccessories || []);
         setMessSummary(data.messSummary || '');
-        const nextVoices = data.voices?.length ? data.voices : chore.defaultVoices;
+        const nextVoices = data.voices?.length ? data.voices : chore.defaultVoices || [];
         setVoices(nextVoices);
         setVoiceIdx(0);
         speakLine(nextVoices[0]);
       }
     } catch {
-      setAccessories(chore.defaultAccessories);
-      setMessItems(chore.defaultMess);
+      setAccessories(chore.defaultAccessories || []);
+      setMessItems(chore.defaultMess || []);
     }
     setScanningBefore(false);
   }
 
-  async function check(photo) {
+  async function check(photo, demoStage = null) {
     setAfter(photo);
     setBusy(true);
     setError('');
@@ -151,10 +158,12 @@ export default function Quest({
           before,
           after: photo,
           choreId: chore.id,
+          choreMeta: chore,
           maxHp,
-          winScore: difficulty.winScore,
+          winScore: effectiveWinScore,
           messItems,
           difficultyLabel: difficulty.label,
+          demoStage,
         }),
       });
       const data = await res.json();
@@ -162,9 +171,11 @@ export default function Quest({
       setResult(data);
       if (data.same_spot && data.score > 0) setStrikeKey((k) => k + 1);
 
-      if (data.same_spot && data.score >= difficulty.winScore) {
+      if (data.same_spot && data.score >= effectiveWinScore) {
         const baseXp = left > 0 ? 150 : 100;
-        const xp = Math.round(baseXp * difficulty.xpMultiplier);
+        const xp = Math.round(
+          baseXp * difficulty.xpMultiplier * (gearBonuses?.xpMultiplier || 1) * comboMultiplier
+        );
         const durationSec = startedAtRef.current
           ? Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000))
           : null;
@@ -191,7 +202,7 @@ export default function Quest({
   }
 
   const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
-  const bonusPct = Math.max(0, Math.min(100, (left / difficulty.questSeconds) * 100));
+  const bonusPct = Math.max(0, Math.min(100, (left / totalSeconds) * 100));
   const currentVoice = voices[voiceIdx % voices.length];
 
   return (
@@ -213,6 +224,11 @@ export default function Quest({
         </button>
 
         <div className="nav-right-pills">
+          {combo > 0 && (
+            <span className="combo-pill" title="Session Raid Combo">
+              ⚡ {comboMultiplier.toFixed(2).replace(/\.00$/, '')}x
+            </span>
+          )}
           <button
             type="button"
             className="btn-micro"
@@ -255,7 +271,6 @@ export default function Quest({
           <span className="boss-objective-badge">{chore.name}</span>
         </div>
 
-        {/* Monster Voice Speech Bubble */}
         {before && !won && currentVoice && (
           <button
             type="button"
@@ -296,9 +311,8 @@ export default function Quest({
             />
           </svg>
 
-          <img className="boss-portrait" src={chore.image} alt={chore.monster} />
+          <BossVisual chore={chore} className="boss-portrait" />
 
-          {/* Mess Monster SVG Attachments */}
           {!won && <MessOverlay accessories={accessories} accent={chore.accent} />}
 
           {strikeKey > 0 && (
@@ -334,7 +348,6 @@ export default function Quest({
           {won && <div className="slain-banner-overlay">BOSS VANQUISHED</div>}
         </div>
 
-        {/* Mess Monster Trait Chips */}
         {accessories.length > 0 && !won && (
           <div className="mess-traits-row">
             {accessories.map((acc) => (
@@ -347,9 +360,7 @@ export default function Quest({
 
         <div className="hp-panel">
           <div className="hp-meta">
-            <strong>
-              BOSS HP {messLevel ? `(MESS ${messLevel}/10)` : ''}
-            </strong>
+            <strong>BOSS HP {messLevel ? `(MESS ${messLevel}/10)` : ''}</strong>
             <span>
               {remainingHp} / {maxHp}
             </span>
@@ -359,17 +370,17 @@ export default function Quest({
             <div className="hp-bar-fill" style={{ width: `${hpPct}%` }} />
             <div
               className="hp-threshold"
-              style={{ left: `${100 - difficulty.winScore}%` }}
-              title={`${difficulty.winScore}% clear score required to slay`}
+              style={{ left: `${100 - effectiveWinScore}%` }}
+              title={`${effectiveWinScore}% clear score required to slay`}
             />
           </div>
           <div className="hp-hint">
-            <span>Clear {difficulty.winScore}%+ to slay</span>
+            <span>Clear {effectiveWinScore}%+ to slay</span>
             <span>
               {won
                 ? `+${earned} XP earned`
-                : `Reward: ${Math.round(100 * difficulty.xpMultiplier)}–${Math.round(
-                    150 * difficulty.xpMultiplier
+                : `Est. Reward: +${Math.round(
+                    150 * difficulty.xpMultiplier * (gearBonuses?.xpMultiplier || 1) * comboMultiplier
                   )} XP`}
             </span>
           </div>
@@ -386,10 +397,20 @@ export default function Quest({
         <>
           <p className="mission-brief">
             <strong>Phase 1 — Mess Scan:</strong> Capture a <strong>BEFORE</strong> photo of{' '}
-            <em>{chore.name.toLowerCase()}</em>. AI detects your mess to set the boss HP &amp;
-            custom accessories!
+            <em>{chore.name.toLowerCase()}</em>. AI sets boss HP &amp; attaches your mess to the
+            monster!
           </p>
           <Camera label="Take Before Photo" onPhoto={handleBeforePhoto} />
+          <div className="demo-bar">
+            <span>INSTANT DEMO:</span>
+            <button
+              type="button"
+              className="btn-micro"
+              onClick={() => handleBeforePhoto(generateDemoPhoto(chore, 'before'))}
+            >
+              ⚡ Snap Messy Scene
+            </button>
+          </div>
         </>
       ) : (
         <>
@@ -456,7 +477,6 @@ export default function Quest({
               </div>
               <p className="verdict-comment">{result.comment}</p>
 
-              {/* AI Coach Feedback */}
               {result.coach_tip && (
                 <div className="coach-box">
                   <span className="coach-label">🧭 AI COACH</span>
@@ -471,7 +491,6 @@ export default function Quest({
                 </div>
               )}
 
-              {/* Monster Diary Entry on Win */}
               {won && result.diary_entry && (
                 <div className="victory-diary-box">
                   <span className="coach-label">📖 {chore.monster}’s Diary</span>
@@ -488,10 +507,29 @@ export default function Quest({
           )}
 
           {!busy && !scanningBefore && !won && (
-            <Camera
-              label={after ? 'Retake After Photo' : 'Done? Strike with After Photo'}
-              onPhoto={check}
-            />
+            <>
+              <Camera
+                label={after ? 'Retake After Photo' : 'Done? Strike with After Photo'}
+                onPhoto={(p) => check(p)}
+              />
+              <div className="demo-bar">
+                <span>DEMO STRIKE:</span>
+                <button
+                  type="button"
+                  className="btn-micro"
+                  onClick={() => check(generateDemoPhoto(chore, 'partial'), 'partial')}
+                >
+                  🧭 Partial (AI Coach)
+                </button>
+                <button
+                  type="button"
+                  className="btn-micro"
+                  onClick={() => check(generateDemoPhoto(chore, 'after'), 'after')}
+                >
+                  ⚔️ Spotless Slay
+                </button>
+              </div>
+            </>
           )}
         </>
       )}

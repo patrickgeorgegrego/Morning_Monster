@@ -1,4 +1,5 @@
 'use client';
+import BossVisual from './BossVisual';
 
 export default function MonsterDiaryModal({ diary = [], onClose }) {
   return (
@@ -29,7 +30,7 @@ export default function MonsterDiaryModal({ diary = [], onClose }) {
                 style={{ '--boss-accent': item.accent || '#ff7a45' }}
               >
                 <div className="diary-entry-head">
-                  <img src={item.image} alt={item.monster} className="diary-avatar" />
+                  <BossVisual chore={item} className="diary-avatar" />
                   <div className="diary-meta">
                     <strong>{item.monster}</strong>
                     <span>

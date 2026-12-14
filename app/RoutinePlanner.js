@@ -41,6 +41,7 @@ export default function RoutinePlanner({
           level,
           streak: progress.streak,
           doneCount: progress.done.length,
+          totalBosses: CHORES.length + (progress.customChores?.length || 0),
           difficultyLabel,
         }),
       });
@@ -72,6 +73,7 @@ export default function RoutinePlanner({
           minutes,
           energy,
           doneIds: progress.done,
+          customChores: progress.customChores || [],
           difficultyLabel,
         }),
       });
@@ -180,7 +182,7 @@ export default function RoutinePlanner({
                 type="button"
                 className="btn-alarm"
                 onClick={generatePlan}
-                disabled={planBusy || progress.done.length === CHORES.length}
+                disabled={planBusy || progress.done.length >= CHORES.length + (progress.customChores?.length || 0)}
               >
                 {planBusy ? 'PLANNING…' : 'PLAN MY RAID'}
               </button>
