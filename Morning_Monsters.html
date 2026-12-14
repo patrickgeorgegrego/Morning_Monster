@@ -1,0 +1,178 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Morning Monsters</title>
+<meta name="claude:search" content="A cooperative morning chore game where each chore is a monster. Plan chores, set alarms, take before and after photos, and earn coins, XP and streaks. A fantasy-style household chore tracker.">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,800&family=Nunito:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f3f0fc;--card:#fff;--ink:#1d1540;--mut:#665e86;--vio:#6d3ff0;--sun:#ffb52e;--mint:#3ddc97;--night:#191040;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#100a2b;--card:#20184a;--ink:#f1edff;--mut:#b3aad8}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#100a2b;--card:#20184a;--ink:#f1edff;--mut:#b3aad8}
+*{box-sizing:inherit}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Nunito,sans-serif}
+h1,h2,h3,.big{font-family:'Bricolage Grotesque',sans-serif;line-height:1.1;margin:.3em 0}h1{font-size:clamp(2.2rem,7vw,4rem)}.big{font-size:2rem;font-variant-numeric:tabular-nums}
+nav{display:flex;gap:4px;padding:10px;overflow-x:auto;background:var(--night)}nav button{background:none;color:#fff;white-space:nowrap}nav .on{background:var(--vio)}
+main{max-width:1000px;margin:auto;padding:16px}
+button,input,select{font:inherit;border-radius:12px;border:2px solid transparent;padding:8px 14px}button{background:var(--vio);color:#fff;font-weight:700;cursor:pointer;transition:transform .15s}button:hover{transform:translateY(-2px)}button:disabled{opacity:.4;cursor:default}
+button.sun{background:var(--sun);color:#1d1540}input,select{background:var(--card);color:var(--ink);border-color:#8b7fc455;max-width:100%}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}.card{background:var(--card);border-radius:20px;padding:14px;margin-bottom:12px}
+.night{background:var(--night);color:#fff;border-radius:26px;padding:20px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}small{color:var(--mut)}.night small{color:#c5bcf0}
+.bar{height:14px;background:#8b7fc444;border-radius:9px;overflow:hidden}.bar i{display:block;height:100%;background:var(--mint);transition:width .8s}
+svg{width:100%;max-width:150px;display:block;margin:auto}.live svg{animation:bob 2.4s ease-in-out infinite}.dead svg{filter:grayscale(1);opacity:.5;transform:rotate(8deg)}@keyframes bob{50%{transform:translateY(-6px)}}
+img{width:100%;border-radius:12px}.two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#toast{position:fixed;left:50%;bottom:0;margin-bottom:24px;transform:translateX(-50%);background:var(--sun);color:#1d1540;border-radius:14px;padding:10px 18px;font-weight:700;display:none;z-index:9;animation:bob 1s 2}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><nav id="nav"></nav><main id="app"></main><div id="toast" role="status"></div>
+<script type="module">
+import { plan as enginePlan } from './engine.js';
+const $=s=>document.querySelector(s),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+// [name, kitchen|bedroom|personal|household, minutes, difficulty, art, monster]
+const CH=[];[['Kitchen','Kitchen Beast',3,'Make tea:8,Cut vegetables:10,Put in cooker:5,Cook rice:2:18,Prepare breakfast:20,Pack lunch:10,Plate food:5,Wash dishes:15'],['Bedroom','Bed Kraken',2,'Make bed:5,Fold bedsheets:5,Organize clothes:15,Clean bedroom:20'],['Personal','Bubble Monster',5,'Brush teeth:3,Take shower:15,Get dressed:10,Pack school bag:5,Prepare work bag:5'],['Household','Dust Gremlin',1,'Water plants:5,Start washing machine:1:30,Turn on water heater:1:10,Sweep floor:15,Organize living room:15,Take out trash:5']].forEach(([c,m,a,l])=>l.split(',').forEach(x=>{let[n,t,w]=x.split(':');let art=a,mn=m;if(/clothes/.test(n))[art,mn]=[0,'Laundry Slime'];if(/veg/.test(n))[art,mn]=[1,'Veggie Gobbler'];if(/bag/.test(n))[art,mn]=[4,'Bag Snatcher'];if(/dishes/.test(n))[art,mn]=[5,'Bubble Monster'];CH.push({n,c,t:+t,d:t<=5?0:t<=10?1:2,art,mn,w:+w||0,nophoto:!!w})}));
+const DIFF=['Easy','Medium','Hard'],C=[10,20,30],X=[15,30,45];
+function mon(a){const col=['#a678f5','#5ccb6a','#7389e8','#ff7a3d','#f06292','#4fc3e8'][a];
+const extra=['<path d="M28 38l14-22 20 12 20-12 12 24z" fill="#ffd166"/>','<path d="M60 28Q40 0 30 14q10 18 30 14Q70 0 92 12q-8 20-32 16" fill="#2e8b45"/>','<path d="M22 50Q50-5 108 30L94 44Q60 26 22 50" fill="#2f3f91"/><circle cx="108" cy="30" r="9" fill="#fff"/>','<path d="M34 42Q30 10 48 24Q58-6 70 22Q92 8 86 44" fill="#ffc43d"/>','<path d="M40 36Q60-4 80 36" fill="none" stroke="#8e2453" stroke-width="9"/>','<g fill="#dff6ff"><circle cx="20" cy="30" r="11"/><circle cx="98" cy="22" r="15"/><circle cx="104" cy="56" r="7"/></g>'][a];
+return`<svg viewBox="0 0 120 120" role="img" aria-label="monster">${extra}<path d="M18 104Q10 30 60 28t42 76q-10 12-21 0-10 12-21 0-10 12-21 0-10 12-21 0" fill="${col}"/><g fill="#fff"><circle cx="45" cy="62" r="13"/><circle cx="76" cy="62" r="13"/></g><g fill="#1d1540"><circle cx="48" cy="${a==2?66:63}" r="6"/><circle cx="73" cy="${a==2?66:63}" r="6"/></g>${a==2?'<path d="M32 56h27M63 56h27" stroke="#2f3f91" stroke-width="9"/>':''}<path d="M45 83q15 17 31 0z" fill="#1d1540"/><path d="M52 83l4 7 4-7M64 83l4 7 4-7" fill="#fff"/></svg>`}
+const player=(name,wake)=>({name,wake,coins:0,xp:0,streak:0,best:0,awake:0,snooze:0,done:0,skins:[]});
+let S={me:-1,house:'',code:'',players:[],plan:[],raid:null,depart:'08:30',hs:0,hb:0,hist:[]},page='land',open=null,cat='Kitchen',ring=-1,rang={};
+try{S=JSON.parse(localStorage.mm2)||S;if(S.me>=0)page='home'}catch(e){}
+const save=()=>{if(S.code&&!S.demo)S.updatedAt=Date.now();try{localStorage.mm2=JSON.stringify(S)}catch(e){toast('Storage is full. Progress lasts only until you close the page.')}if(S.code&&!S.demo)fetch('/api/house',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(S)}).catch(()=>{})};
+function toast(m){const t=$('#toast');t.textContent=m;t.style.display='block';clearTimeout(t.h);t.h=setTimeout(()=>t.style.display='none',3200)}
+const me=()=>S.players[S.me],mins=s=>+s.slice(0,2)*60+ +s.slice(3),hm=m=>String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(Math.round(m%60)).padStart(2,'0'),nowM=()=>new Date().getHours()*60+new Date().getMinutes();
+const clock=ms=>{const s=Math.max(0,Math.floor(ms/1000));return(s>=3600?Math.floor(s/3600)+':':'')+String(Math.floor(s/60)%60).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+const M=60000,now=()=>S.demo?S.demoNow:Date.now(),nm=q=>q.who<0?'Anyone':S.players[q.who].name;
+// Chore optimization engine adapter (delegates to ./engine.js)
+const toMin = ms => Math.floor(ms / M);
+function plan(items, free, due, t0) {
+  const players = S.players.map((p, i) => ({
+    id: String(i), name: p.name, awake: free[i] != null, available: true,
+    departAt: toMin(due[i]), coins: p.coins, xp: p.xp
+  }));
+  const chores = items.map(q => ({
+    id: q.id, name: q.n, type: q.req ? 'must' : 'optional',
+    difficulty: ['easy', 'medium', 'hard'][q.d] || 'easy',
+    activeMin: q.t, waitMin: q.w || 0, deps: q.dep ? [q.dep] : [],
+    playerId: q.who >= 0 ? String(q.who) : '', resource: q.w ? q.n : '',
+    status: q.done ? 'done' : q.skipped ? 'skipped' : q.waitUntil ? 'waiting' : q.started ? 'active' : 'pending',
+    by: q.who >= 0 ? String(q.who) : '',
+    startedAt: q.at ? toMin(q.at) : 0,
+    waitStartedAt: q.waitUntil ? toMin(q.waitUntil) - (q.w || 0) : 0
+  }));
+  const res = enginePlan({ players, chores }, toMin(t0));
+  const byId = new Map(items.map(q => [q.id, q]));
+  const bossIdx = { safe: 0, warning: 1, critical: 2, deadline: 3 }[res.boss] ?? 0;
+  return {
+    rows: res.schedule.map(s => ({
+      q: byId.get(s.choreId), who: +s.playerId, s: s.start * M, e: s.end * M, f: s.finishAt * M, late: s.late
+    })),
+    skip: res.skip.map(id => byId.get(id)).filter(Boolean),
+    stuck: res.unscheduled.map(u => byId.get(u.choreId)).filter(Boolean),
+    free: free.map((f, i) => f == null ? null : (res.next[String(i)] ? res.next[String(i)].start * M : t0)),
+    boss: bossIdx,
+    tips: res.tips,
+    open: items.filter(q => !q.done && !q.skipped && q.req)
+  };
+}
+const live=()=>plan(S.raid.items,S.players.map(p=>p.awake?now():null),S.players.map(p=>p.due),now());
+function bossBox(){const r=S.raid,x=live(),at=Math.max(0,Math.min(1,(now()-r.start)/(r.deadline-r.start||1))),n=x.rows.find(y=>y.who==S.me&&y.s<=now()),busy=r.items.find(q=>q.who==S.me&&q.started&&!q.done&&!q.waitUntil),tips=[];
+if(x.boss&&x.boss<3&&x.open.length){tips.push(`The boss is getting closer! ${Math.ceil((r.deadline-now())/M)} min left, ${x.open.length} essential chores remain.`);
+ if(x.skip.length||x.rows.some(y=>!y.q.req))tips.push('Skip optional chores for now.');
+ x.rows.filter(y=>y.late&&y.q.who>=0).forEach(y=>{const h=S.players.findIndex((p,i)=>i!=y.who&&x.free[i]!=null&&x.free[i]+y.q.t*M<=p.due);if(h>=0)tips.push(`Reassign ${y.q.n} to ${S.players[h].name}.`)})}
+return`<h3>Raid boss: ${['Safe','Warning','Critical','Deadline reached'][x.boss]}</h3><div style="display:flex;align-items:center;gap:8px"><div style="flex:1"><div id="boss" style="width:90px;margin-left:calc((100% - 90px)*${at});transition:margin 1s" class="live">${mon([2,0,3,3][x.boss])}</div></div><div style="font-size:3rem">🏠</div></div>${tips.map(t=>`<p><b>${esc(t)}</b></p>`).join('')}${x.boss>=1&&x.boss<3?r.items.filter(q=>!q.done&&!q.skipped&&!q.req).map(q=>`<button data-a="skip" data-v="${q.id}">Skip optional: ${esc(q.n)}</button> `).join(''):''}${r.won||x.boss==3||!me().awake?'':busy?`<button class="sun" data-a="open" data-v="${busy.id}">Finish: ${esc(busy.n)}</button>`:n?`<button class="sun" data-a="open" data-v="${n.q.id}">Next: ${esc(n.q.n)}</button>`:'<p>No ready chore for you right now.</p>'}`}
+function results(){const r=S.raid;if(!r.won&&now()<r.deadline)return'';return`<div class="card"><h2>${r.won?'Raid won':'The boss reached your base'}</h2>${S.players.map((p,i)=>{const d=r.items.filter(q=>q.done&&q.who==i);return`<p><b>${esc(p.name)}</b>: ${d.length} defeated, ${d.reduce((a,q)=>a+C[q.d],0)} chore coins, ${d.reduce((a,q)=>a+X[q.d],0)} XP, ${p.streak} day streak</p>`}).join('')}<p>Household streak: ${r.won?S.hs:0}</p>${r.items.map(q=>`${esc(q.n)}: ${q.done?`estimated ${q.t} min, actual ${q.took} min`:'skipped or missed'}<br>`).join('')}<p><button data-a="tomorrow">Plan tomorrow</button> <button data-a="actual">Plan with actual times</button></p></div>`}
+const pct=()=>{const m=S.raid?.items||[];return m.length?Math.round(100*m.filter(x=>x.done).length/m.length):0};
+const bar=p=>`<div class="bar"><i style="width:${p}%"></i></div>`;
+const card=q=>`<div class="card ${q.done?'dead':'live'}">${mon(q.art)}<h3>${esc(q.mn)}</h3>${esc(q.n)}<br><small>${esc(nm(q))}, ${q.t} min, ${DIFF[q.d]}, ${C[q.d]} coins${q.waitUntil&&!q.done?', running by itself':''}${q.req?'':', optional'}</small><br><button data-a="open" data-v="${q.id}">${q.done?'Defeated: view proof':'Fight'}</button></div>`;
+const timers=()=>`<div class="row"><div><small>Household leaves in</small><div class="big" data-until="${S.raid.deadline}"></div></div><div style="margin-left:24px"><small>Your timer</small><div class="big" ${me().awake?`data-since="${me().awake}"`:''}>${me().awake?'':'Not started'}</div></div></div>`;
+const players=()=>`<div class="grid">${S.players.map((p,i)=>{const m=S.raid?.items.filter(q=>q.who==i)||[];return`<div class="card"><h3>${esc(p.name)}${i==S.me?' (you)':''}</h3>${p.awake?'Awake':p.snooze?'Snoozing':'Asleep'}, alarm ${p.wake}<br><small>${m.filter(q=>q.done).length}/${m.length} defeated, ${p.coins} coins, ${p.streak} day streak</small><br><button data-a="switch" data-v="${i}" ${i==S.me?'disabled':''}>Play as ${esc(p.name)}</button></div>`}).join('')}</div>`;
+const empty=`<div class="card">${mon(2)}<h3>No raid is running</h3>Plan some chores, then launch the raid.<br><button data-a="go" data-v="plan">Plan chores</button></div>`;
+const V={
+land:()=>`<div class="night"><h1>Win Your Morning Before Your Day Begins.</h1><p>Every morning chore becomes a monster. Do the chore, snap a before and after photo, and your household defeats it together.</p><button class="sun" data-a="go" data-v="auth">Get started</button> <button data-a="demo">Try the demo</button><div class="row">${[0,1,3,4].map(a=>`<div class="live" style="width:22%">${mon(a)}</div>`).join('')}</div></div>
+<h2>How it works</h2><div class="grid">${[['1. Plan tonight','Pick chores, give each to one person and set wake-up times.'],['2. Wake and raid','Confirm you are awake to start your own timer. The departure countdown is shared.'],['3. Prove and win','Add before and after photos to defeat the monster.']].map(x=>`<div class="card"><h3>${x[0]}</h3>${x[1]}</div>`).join('')}</div>
+<h2>Built for households</h2><div class="grid">${[['Play together','Each person has their own monsters. Everyone fills one team bar.'],['Photo proof','Before and after shots sit side by side. You confirm them yourself.'],['Rewards and streaks','Earn coins and XP, unlock monster hats and protect your streaks.']].map(x=>`<div class="card"><h3>${x[0]}</h3>${x[1]}</div>`).join('')}</div>
+<div class="night"><h2>Tomorrow’s monsters are waiting</h2><button class="sun" data-a="go" data-v="auth">Get started</button></div><footer><small>Morning Monsters. Demo mode: data stays in this browser.</small></footer>`,
+auth:()=>`<div class="card"><h2>Create your profile</h2><p>Create a household or join an existing one with an invite code.</p><div class="row"><input id="nm" placeholder="Display name" maxlength="20"><input id="hn" placeholder="New household name" maxlength="30"><button data-a="create">Create household</button></div><hr><div class="row"><input id="jc" placeholder="Invite code" maxlength="6"><input id="jn" placeholder="Your name" maxlength="20"><button data-a="join">Join household</button></div>${S.players.length?`<p>Or log back in:</p>${S.players.map((p,i)=>`<button data-a="switch" data-v="${i}">${esc(p.name)}</button> `).join('')}`:''}</div>`,
+home:()=>`<div class="night"><h2>Good morning, ${esc(me().name)}</h2><small>${esc(S.house)}, ${new Date().toDateString()}</small>${S.raid?timers()+bar(pct())+`<p>${pct()}% of the household mission done. ${S.raid.won?'Raid won!':''}</p>`:'<p>No raid yet.</p>'}<button class="sun" data-a="go" data-v="raid">View raid</button> <button data-a="go" data-v="plan">Plan tomorrow</button></div><div class="row card"><b>${me().coins} coins</b><b>Level ${1+Math.floor(me().xp/100)} (${me().xp} XP)</b><b>${me().streak} day streak</b><button data-a="ring">Test my alarm</button></div>
+<h2>Your monsters</h2>${S.raid?`<div class="grid">${S.raid.items.filter(q=>q.who==S.me).map(card).join('')||'<p>Nothing assigned to you.</p>'}</div>`:empty}<h2>Players</h2>${players()}`,
+house:()=>`<h2>${esc(S.house)}</h2><div class="card">Invite code <b>${S.code}</b> <button data-a="copy">Copy code</button><p><small>Demo mode: codes work on this device only, so add housemates here and pass the phone around.</small></p><div class="row"><input id="jc" placeholder="Invite code" maxlength="6"><input id="jn" placeholder="Player name" maxlength="20"><button data-a="join">Join household</button></div></div>Household streak: <b>${S.hs}</b>${bar(pct())}<p></p>${players()}`,
+plan:()=>`<h2>Plan the next raid</h2><div class="card row">Departure <input type="time" data-c="depart" value="${S.depart}">${S.players.map((p,i)=>`<label>${esc(p.name)} wakes <input type="time" data-c="wake" data-v="${i}" value="${p.wake}"></label><label>leaves <input type="time" data-c="leave" data-v="${i}" value="${p.leave||S.depart}"></label>`).join('')}</div>
+<div class="row">${['Kitchen','Bedroom','Personal','Household'].map(c=>`<button class="${c==cat?'sun':''}" data-a="cat" data-v="${c}">${c}</button>`).join('')}</div><p class="row">${CH.map((c,i)=>c.c==cat?`<button data-a="add" data-v="${i}">+ ${c.n}</button>`:'').join('')}</p>
+<div class="card row"><input id="cn" placeholder="Custom chore" maxlength="40"><input id="ct" type="number" min="1" max="120" value="10" aria-label="Minutes" style="width:80px"><button data-a="custom">Add custom chore</button></div>
+${S.plan.map((q,i)=>`<div class="card row"><b>${esc(q.n)}</b><select data-c="who" data-v="${i}" aria-label="Player"><option value="-1" ${q.who<0?'selected':''}>Anyone</option>${S.players.map((p,j)=>`<option value="${j}" ${q.who==j?'selected':''}>${esc(p.name)}</option>`).join('')}</select><label><input type="number" min="1" data-c="t" data-v="${i}" value="${q.t}" style="width:70px"> min</label><label>runs by itself <input type="number" min="0" data-c="w" data-v="${i}" value="${q.w||0}" style="width:70px"> min</label><select data-c="pri" data-v="${i}" aria-label="Priority">${['Low','Normal','Urgent'].map((n,j)=>`<option value="${j}" ${q.pri==j?'selected':''}>${n}</option>`).join('')}</select><label><input type="checkbox" data-c="req" data-v="${i}" ${q.req?'checked':''}> Required</label><select data-c="dep" data-v="${i}" aria-label="Depends on"><option value="">No dependency</option>${S.plan.filter(x=>x!==q&&x.dep!=q.id).map(x=>`<option value="${x.id}" ${q.dep==x.id?'selected':''}>After ${esc(x.n)}</option>`).join('')}</select><button data-a="del" data-v="${i}">Remove</button></div>`).join('')}
+<div class="card"><h3>Schedule</h3>${plan(S.plan,S.players.map(p=>mins(p.wake)*M),S.players.map(p=>mins(p.leave||S.depart)*M),Math.min(...S.players.map(p=>mins(p.wake)*M))).rows.map(r=>`${hm(r.s/M)} to ${hm(r.e/M)}: ${esc(S.players[r.who].name)}, ${esc(r.q.n)}${r.late?' <b>(runs past departure)</b>':''}<br>`).join('')||'Add a chore to see the timetable.'}</div><button class="sun" data-a="launch" ${S.plan.length?'':'disabled'}>Launch this raid now</button>`,
+raid:()=>!S.raid?empty:results()+`<div class="night"><h1>${S.raid.won?'Victory! The house is safe.':'Morning raid'}</h1>${timers()}${bar(pct())}<p>${S.raid.items.filter(q=>!q.done).length} monsters remaining</p>${me().awake?'':'<button class="sun" data-a="wake">I’m awake</button>'}${bossBox()}</div><h2>Your monsters</h2><div class="grid">${S.raid.items.filter(q=>q.who==S.me||q.who<0).map(card).join('')}</div><h2>Housemates’ monsters</h2><div class="grid">${S.raid.items.filter(q=>q.who>=0&&q.who!=S.me).map(card).join('')}</div><h2>Suggested order</h2><div class="card">${live().rows.map(r=>`${hm((new Date(r.s).getHours()*60)+new Date(r.s).getMinutes())} ${esc(S.players[r.who].name)}: ${esc(r.q.n)}<br>`).join('')||'Nothing to schedule yet.'}</div>`,
+mon:()=>{const q=S.raid.items.find(x=>x.id==open),mine=q.who<0||q.who==S.me,wait=S.raid.items.find(x=>x.id==q.dep&&!x.done),busy=S.raid.items.some(x=>x!==q&&x.who==S.me&&x.started&&!x.done&&!x.waitUntil),ok=mine&&me().awake&&!wait&&!q.done&&now()<S.raid.deadline;
+const shot=(k,l,on)=>`<div><h3>${l}</h3>${q[k]?`<img src="${q[k]}" alt="${l} photo">`:'<p>No photo yet</p>'}${on?`<label>Take or upload<input type="file" accept="image/*" capture="environment" data-c="${k}" style="width:100%"></label><button type="button" data-a="cam" data-v="${k}" style="margin-top:6px">Open camera</button><div id="cam-${k}"></div>`:''}</div>`;
+let act='';if(ok&&!q.started)act=`<button data-a="start" ${busy||(!q.nophoto&&!q.w&&!q.before)?'disabled':''}>${q.w?'I started it':'Start chore'}</button>${busy?'<p>Finish your current chore first.</p>':''}`;
+else if(ok&&q.waitUntil)act=now()<q.waitUntil?`<p>Running by itself: <b data-until="${q.waitUntil}"></b></p>`:'<button class="sun" data-a="submit">Confirm finished</button>';
+else if(ok)act=`<button class="sun" data-a="submit" ${q.nophoto||q.w||q.after?'':'disabled'}>${(q.nophoto||q.w)?'Complete':'Submit proof'}</button>`;
+return`<div class="card ${q.done?'dead':'live'}">${mon(q.art)}<h1>${esc(q.mn)}</h1><p>Chore: <b>${esc(q.n)}</b></p><p>${esc(nm(q))}, ${q.t} min, ${DIFF[q.d]}, ${C[q.d]} coins, ${X[q.d]} XP</p>${!mine?'<p>Only the assigned player can fight this monster.</p>':!me().awake?'<button class="sun" data-a="wake">I’m awake</button>':wait?`<p>First finish: ${esc(wait.n)}</p>`:''}${(q.nophoto||q.w)?'':`<div class="two">${shot('before','Before',ok)}${shot('after','After',ok&&q.started)}</div>`}${act}<p><button data-a="go" data-v="raid">Back to raid</button></p></div>`},
+rewards:()=>`<div class="night"><h2>${esc(me().name)}</h2><div class="big">${me().coins} coins</div>Level ${1+Math.floor(me().xp/100)}, ${me().xp} XP${bar(me().xp%100)}Current streak ${me().streak}, longest ${me().best}. Household streak ${S.hs}, longest ${S.hb}.</div><h2>Achievements</h2><div class="grid">${[['First blood',me().done>0,'Defeat 1 monster'],['Monster hunter',me().done>=10,'Defeat 10 monsters'],['On a roll',me().best>=3,'Reach a 3 day streak']].map(a=>`<div class="card"><h3>${a[0]}</h3>${a[2]}<br><b>${a[1]?'Unlocked':'Locked'}</b></div>`).join('')}</div><h2>Reward shop</h2><div class="grid">${[['Golden slime skin',60],['Royal beast skin',120],['Pick the breakfast',150]].map(([n,c])=>`<div class="card"><h3>${n}</h3>${c} coins<br><button data-a="buy" data-v="${n}|${c}" ${me().skins.includes(n)||me().coins<c?'disabled':''}>${me().skins.includes(n)?'Owned':'Buy'}</button></div>`).join('')}</div>${me().skins.some(s=>/skin/.test(s))?`<div class="card" style="filter:hue-rotate(150deg)">${mon(me().skins.includes('Royal beast skin')?3:0)}Your unlocked skin</div>`:''}`,
+history:()=>`<h2>Past raids</h2>${S.hist.map(h=>`<div class="card"><h3>${h.date}: ${h.won?'won':'not finished'}</h3>${h.items.map(q=>`<p>${esc(q.n)} (${esc(nm(q))}): ${q.done?`defeated, ${C[q.d]} coins`:'missed'}</p>${q.before&&q.after?`<div class="two"><img src="${q.before}" alt="Before"><img src="${q.after}" alt="After"></div>`:''}`).join('')}</div>`).join('')||'<div class="card">Finished raids appear here after you launch the next one.</div>'}`};
+function render(){$('#nav').innerHTML=S.me<0?'<button data-a="go" data-v="land">Morning Monsters</button><button data-a="go" data-v="auth">Log in</button>':[['home','Dashboard'],['raid','Raid'],['plan','Planner'],['house','Household'],['rewards','Rewards'],['history','History'],['land','About']].map(([k,l])=>`<button class="${k==page?'on':''}" data-a="go" data-v="${k}">${l}</button>`).join('');
+$('#app').innerHTML=ring>=0&&S.players[ring]?`<div class="night" style="text-align:center">${mon(3)}<h1>Wake up, ${esc(S.players[ring].name)}!</h1><div class="big">${S.players[ring].wake}</div><p>Your monsters are stirring.</p><button class="sun" data-a="wake">I’m awake</button> <button data-a="snooze">Snooze 5 minutes</button><p><small>Alarms ring only while this page is open and on screen.</small></p></div>`:V[page]();tick()}
+function tick(){document.querySelectorAll('[data-until]').forEach(e=>{const l=e.dataset.until-now();e.textContent=l>0?clock(l):'Time’s up'});document.querySelectorAll('[data-since]').forEach(e=>e.textContent=clock(now()-e.dataset.since))}
+let last=Date.now(),sig='';
+setInterval(()=>{const d=Date.now()-last;last+=d;if(S.demo)S.demoNow+=d*60;tick();const r=S.raid;if(!r||ring>=0)return;
+const i=now()<r.deadline?S.players.findIndex(p=>!p.awake&&(p.snooze?now()>=p.snooze:!p.rang&&now()>=p.at)):-1;
+if(i>=0){S.players[i].rang=1;S.players[i].snooze=0;ring=S.me=i;save();return render()}
+if(page=='raid'){const x=live(),k=[x.boss,r.items.filter(q=>q.waitUntil<=now()).length,x.rows.filter(y=>y.s<=now()).map(y=>y.q.id+y.who)].join();if(k!=sig){sig=k;render()}else{const b=$('#boss');if(b)b.style.marginLeft=`calc((100% - 90px)*${Math.max(0,Math.min(1,(now()-r.start)/(r.deadline-r.start)))})`}}},1000);
+setInterval(()=>{if(!S.code||S.demo||S.me<0)return;
+if(document.querySelector('video')||['INPUT','SELECT'].includes(document.activeElement?.tagName))return;
+fetch('/api/house/'+encodeURIComponent(S.code)).then(r=>r.ok?r.json():null).then(d=>{
+  if(!d||!(d.updatedAt>(S.updatedAt||0)))return;
+  const myName=S.players[S.me]?.name;
+  S=d;
+  const idx=myName?S.players.findIndex(p=>p.name==myName):-1;
+  if(idx>=0)S.me=idx;
+  try{localStorage.mm2=JSON.stringify(S)}catch(e){}
+  render();
+}).catch(()=>{})},2000);
+function newRaid(){const old=S.raid;if(old){S.hist.unshift({date:old.date,won:old.won,items:old.items});S.hist=S.hist.slice(0,10);S.hist.slice(2).forEach(h=>h.items.forEach(q=>{delete q.before;delete q.after}));if(!old.won)S.hs=0;S.players.forEach((p,i)=>{if(!old.paid.includes(i)&&old.items.some(q=>q.who==i&&q.req))p.streak=0})}
+const at=t=>{const d=new Date();d.setHours(...t.split(':'),0,0);return+d};let end=at(S.depart);if(!S.demo&&end<Date.now())end+=864e5;
+const on=t=>{let v=at(t)+(end-at(S.depart));return v};S.players.forEach(p=>{p.awake=0;p.snooze=0;p.rang=0;p.at=on(p.wake);p.due=on(p.leave||S.depart)});
+const deadline=Math.max(...S.players.map(p=>p.due));if(S.demo)S.demoNow=deadline-90*M;
+S.raid={date:new Date(end).toDateString(),deadline,start:Math.min(...S.players.map(p=>p.at)),items:S.plan.map(q=>({...q})),paid:[],won:false}}
+function add(c){S.plan.push({...c,id:Date.now()+''+S.plan.length,who:Math.max(0,S.me),pri:1,req:true})}
+function defeat(){const q=S.raid.items.find(x=>x.id==open);if(q.done||!q.started||(!q.nophoto&&!q.w&&(!q.before||!q.after))||(q.waitUntil&&now()<q.waitUntil))return;q.done=true;q.took=q.w?q.t:Math.max(1,Math.round((now()-q.at)/M));const p=S.players[q.who],r=S.raid;p.coins+=C[q.d];p.xp+=X[q.d];p.done++;let m=`${q.mn} defeated! +${C[q.d]} coins, +${X[q.d]} XP`;
+const mine=r.items.filter(x=>x.who==q.who&&x.req);if(!r.paid.includes(q.who)&&mine.length&&mine.every(x=>x.done)){r.paid.push(q.who);p.coins+=20;p.xp+=30;p.best=Math.max(p.best,++p.streak);m+='. All yours done: +20 coins'}
+const req=r.items.filter(x=>x.req);if(!r.won&&req.length&&req.every(x=>x.done)&&now()<=r.deadline){r.won=true;S.players.forEach(p=>{p.coins+=25;p.xp+=25});S.hb=Math.max(S.hb,++S.hs);m='Raid won! Everyone gets +25 coins'}toast(m)}
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(!b)return;const a=b.dataset.a,v=b.dataset.v,val=id=>$('#'+id).value.trim();
+if(a=='go'){page=v;ring=-1;scrollTo(0,0)}
+if(a=='demo'){if(S.players.length&&!S.demo&&!b.dataset.ok){b.dataset.ok=1;b.textContent='Replace saved household with demo';return}
+S={me:0,demo:1,demoNow:Date.now(),house:'The Sunrise Flat',code:'SUN742',depart:'07:30',players:[player('Anu','06:05'),player('Ravi','06:15')],plan:[],raid:null,hs:0,hb:0,hist:[]};
+['Start washing machine','Pack school bag','Prepare breakfast','Make bed','Water plants'].forEach((n,k)=>{add(CH.find(c=>c.n==n));Object.assign(S.plan[k],{id:'d'+k,who:[0,0,1,-1,-1][k]})});S.plan[4].req=false;newRaid();page='raid'}
+if(a=='create'){const n=val('nm'),h=val('hn');if(!n||!h)return toast('Enter your name and a household name.');if(S.players.length&&!b.dataset.ok){b.dataset.ok=1;b.textContent='Replace saved household';return}S={me:0,house:h,code:Math.random().toString(36).slice(2,8).toUpperCase(),players:[player(n,'07:00')],plan:[],raid:null,depart:'08:30',hs:0,hb:0,hist:[]};page='house'}
+if(a=='join'){const c=val('jc').toUpperCase(),n=val('jn');if(!c||!n)return toast('Enter an invite code and your name.');
+fetch('/api/house/'+encodeURIComponent(c)).then(r=>r.ok?r.json():Promise.reject()).then(d=>{
+  let idx=d.players.findIndex(p=>p.name.toLowerCase()==n.toLowerCase());
+  if(idx<0){d.players.push(player(n,'07:15'));idx=d.players.length-1}
+  S=d;S.me=idx;page='home';save();render();toast(n+' joined '+S.house);
+}).catch(()=>toast('Invite code not found. Make sure the household was created on this server.'));return}
+if(a=='copy'){navigator.clipboard?.writeText(S.code).then(()=>toast('Code copied'),()=>toast('Copy it by hand: '+S.code));return}
+if(a=='switch'){S.me=+v;page='home'}
+if(a=='cat')cat=v;
+if(a=='add')add(CH[v]);
+if(a=='custom'){const n=val('cn'),t=+val('ct');if(!n||!(t>0))return toast('Enter a chore name and minutes.');add({n,t,c:'Custom',d:t<=5?0:t<=10?1:2,art:5,mn:n+' Gremlin',w:0,nophoto:true})}
+if(a=='del'){const[q]=S.plan.splice(v,1);S.plan.forEach(x=>{if(x.dep==q.id)x.dep=''})}
+if(a=='launch'){newRaid();page='raid';toast('Raid launched. The monsters are here!')}
+if(a=='ring')ring=S.me;
+if(a=='tomorrow')page='plan';
+if(a=='actual'){S.plan.forEach(q=>{const d=S.raid.items.find(x=>x.id==q.id);if(d?.took)q.t=d.took});page='plan'}
+if(a=='wake'){const p=S.players[ring>=0?ring:S.me];p.awake=now();p.snooze=0;ring=-1;page='raid';toast('You are up. Your timer has started.')}
+if(a=='snooze'){const p=S.players[ring];if(!p.awake)p.snooze=now()+300000;ring=-1;toast('Snoozed for 5 minutes. The departure time stays the same.')}
+if(a=='open'){open=v;page='mon';scrollTo(0,0)}
+if(a=='start'){const q=S.raid.items.find(x=>x.id==open);Object.assign(q,{started:true,at:now(),who:S.me});if(q.w){q.waitUntil=now()+q.w*M;page='raid'}}
+if(a=='submit'){defeat();page='raid'}
+if(a=='skip'){const q=S.raid.items.find(x=>x.id==open);if(q&&!q.done){q.skipped=true;toast('Skipped: '+q.n)}}
+if(a=='cam'){const box=$('#cam-'+v);if(!box)return;if(!navigator.mediaDevices?.getUserMedia)return toast('Camera not supported in this browser.');
+navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}).then(stream=>{
+  box.innerHTML=`<video autoplay playsinline style="width:100%;border-radius:12px;margin-top:8px"></video><div class="row" style="margin-top:6px"><button type="button" class="sun" id="snap-${v}">Take photo</button><button type="button" id="stop-${v}">Cancel</button></div>`;
+  const vid=box.querySelector('video');vid.srcObject=stream;
+  const stop=()=>stream.getTracks().forEach(t=>t.stop());
+  $('#stop-'+v).onclick=()=>{stop();box.innerHTML=''};
+  $('#snap-'+v).onclick=()=>{const c=document.createElement('canvas'),s=Math.min(1,420/Math.max(vid.videoWidth||420,vid.videoHeight||420));c.width=(vid.videoWidth||420)*s;c.height=(vid.videoHeight||420)*s;c.getContext('2d').drawImage(vid,0,0,c.width,c.height);const q=S.raid.items.find(x=>x.id==open);if(q){q[v]=c.toDataURL('image/jpeg',.6);toast('Photo captured')}stop();save();render()};
+}).catch(()=>toast('Could not access camera. Check browser permissions.'));return}
+if(a=='buy'){const[n,c]=v.split('|');if(!me().skins.includes(n)&&me().coins>=+c){me().coins-=+c;me().skins.push(n);toast('Unlocked: '+n)}}
+save();render()});
+document.addEventListener('change',e=>{const el=e.target,k=el.dataset.c,v=el.dataset.v;if(!k)return;
+if(k=='before'||k=='after'){const f=el.files[0],q=S.raid.items.find(x=>x.id==open);if(!f)return;toast('Loading photo…');const img=new Image,u=URL.createObjectURL(f);img.onload=()=>{const c=document.createElement('canvas'),s=Math.min(1,420/Math.max(img.width,img.height));c.width=img.width*s;c.height=img.height*s;c.getContext('2d').drawImage(img,0,0,c.width,c.height);q[k]=c.toDataURL('image/jpeg',.6);URL.revokeObjectURL(u);toast('Photo added');save();render()};img.onerror=()=>toast('Could not read that file. Choose a JPG or PNG.');img.src=u;return}
+if(k=='depart'){if(el.value)S.depart=el.value}else if(k=='wake'){if(el.value)S.players[v].wake=el.value}else if(k=='leave'){if(el.value)S.players[v].leave=el.value}else if(k=='who')S.plan[v].who=+el.value;else S.plan[v][k]=k=='req'?el.checked:k=='dep'?el.value:Math.max(k=='t'?1:0,+el.value);save();render()});
+render();
+</script></body></html>
