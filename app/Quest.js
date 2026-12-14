@@ -1,0 +1,512 @@
+'use client';
+import { useEffect, useRef, useState } from 'react';
+import Camera from './Camera';
+import MessOverlay, { ACCESSORY_META } from './MessOverlay';
+import { hitSound, missSound, uiSound, winSound } from '../lib/sound';
+
+export default function Quest({
+  chore,
+  difficulty,
+  soundOff,
+  onBefore,
+  onWin,
+  onFail,
+  onExit,
+}) {
+  const [before, setBefore] = useState(null);
+  const [after, setAfter] = useState(null);
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [scanningBefore, setScanningBefore] = useState(false);
+
+  const baseHp = Math.round(100 * difficulty.hpMultiplier);
+  const [maxHp, setMaxHp] = useState(baseHp);
+  const [messLevel, setMessLevel] = useState(null);
+  const [messItems, setMessItems] = useState([]);
+  const [accessories, setAccessories] = useState([]);
+  const [messSummary, setMessSummary] = useState('');
+  const [voices, setVoices] = useState(chore.defaultVoices || []);
+  const [voiceIdx, setVoiceIdx] = useState(0);
+  const [voiceOn, setVoiceOn] = useState(true);
+
+  const [left, setLeft] = useState(difficulty.questSeconds);
+  const [earned, setEarned] = useState(0);
+  const [strikeKey, setStrikeKey] = useState(0);
+  const startedAtRef = useRef(null);
+
+  const won = Boolean(result?.same_spot && result.score >= difficulty.winScore);
+  const damage = result?.same_spot
+    ? (result.damage ?? Math.round((result.score / 100) * maxHp))
+    : 0;
+  const remainingHp = won ? 0 : Math.max(damage > 0 ? 1 : maxHp, maxHp - damage);
+  const hpPct = maxHp > 0 ? Math.round((remainingHp / maxHp) * 100) : 100;
+
+  function speakLine(text) {
+    if (
+      typeof window === 'undefined' ||
+      !('speechSynthesis' in window) ||
+      !voiceOn ||
+      soundOff ||
+      !text
+    ) {
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const utter = new SpeechSynthesisUtterance(text);
+      utter.pitch = 0.72;
+      utter.rate = 1.04;
+      utter.volume = 0.8;
+      window.speechSynthesis.speak(utter);
+    } catch {}
+  }
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+        } catch {}
+      }
+    };
+  }, []);
+
+  // Countdown timer once before photo is captured
+  useEffect(() => {
+    if (!before || won) return;
+    const end = Date.now() + left * 1000;
+    const id = setInterval(
+      () => setLeft(Math.max(0, Math.round((end - Date.now()) / 1000))),
+      250
+    );
+    return () => clearInterval(id);
+  }, [before, won]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Monster voice cycling while player works
+  useEffect(() => {
+    if (!before || won || !voices.length) return;
+    const id = setInterval(() => {
+      setVoiceIdx((i) => {
+        const next = (i + 1) % voices.length;
+        speakLine(voices[next]);
+        return next;
+      });
+    }, 12000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [before, won, voices, voiceOn, soundOff]);
+
+  async function handleBeforePhoto(photo) {
+    setBefore(photo);
+    startedAtRef.current = Date.now();
+    onBefore();
+    setScanningBefore(true);
+    setError('');
+    try {
+      const res = await fetch('/api/ai', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'before',
+          before: photo,
+          choreId: chore.id,
+          hpMultiplier: difficulty.hpMultiplier,
+        }),
+      });
+      const data = await res.json();
+      if (res.ok) {
+        setMaxHp(data.maxHp || baseHp);
+        setMessLevel(data.messLevel || 5);
+        setMessItems(data.messItems || chore.defaultMess);
+        setAccessories(data.accessories || chore.defaultAccessories);
+        setMessSummary(data.messSummary || '');
+        const nextVoices = data.voices?.length ? data.voices : chore.defaultVoices;
+        setVoices(nextVoices);
+        setVoiceIdx(0);
+        speakLine(nextVoices[0]);
+      }
+    } catch {
+      setAccessories(chore.defaultAccessories);
+      setMessItems(chore.defaultMess);
+    }
+    setScanningBefore(false);
+  }
+
+  async function check(photo) {
+    setAfter(photo);
+    setBusy(true);
+    setError('');
+    setResult(null);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {}
+    }
+    try {
+      const res = await fetch('/api/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          before,
+          after: photo,
+          choreId: chore.id,
+          maxHp,
+          winScore: difficulty.winScore,
+          messItems,
+          difficultyLabel: difficulty.label,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+      setResult(data);
+      if (data.same_spot && data.score > 0) setStrikeKey((k) => k + 1);
+
+      if (data.same_spot && data.score >= difficulty.winScore) {
+        const baseXp = left > 0 ? 150 : 100;
+        const xp = Math.round(baseXp * difficulty.xpMultiplier);
+        const durationSec = startedAtRef.current
+          ? Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000))
+          : null;
+        setEarned(xp);
+        winSound();
+        onWin(xp, {
+          durationSec,
+          score: data.score,
+          damage: data.damage ?? maxHp,
+          diaryEntry: data.diary_entry || chore.defaultDiary,
+          simulated: data.simulated,
+        });
+      } else if (data.same_spot && data.score > 0) {
+        hitSound();
+        onFail();
+      } else {
+        missSound();
+        onFail();
+      }
+    } catch (e) {
+      setError(`Check failed: ${e.message}. Take the photo again.`);
+    }
+    setBusy(false);
+  }
+
+  const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+  const bonusPct = Math.max(0, Math.min(100, (left / difficulty.questSeconds) * 100));
+  const currentVoice = voices[voiceIdx % voices.length];
+
+  return (
+    <div
+      className="battle-shell"
+      style={{ '--boss-accent': chore.accent, '--boss-glow': chore.glow }}
+    >
+      <div className="battle-nav">
+        <button
+          type="button"
+          className="btn-retreat"
+          onClick={() => {
+            uiSound();
+            onExit();
+          }}
+          disabled={busy || scanningBefore}
+        >
+          ← Retreat
+        </button>
+
+        <div className="nav-right-pills">
+          <button
+            type="button"
+            className="btn-micro"
+            onClick={() => {
+              const next = !voiceOn;
+              setVoiceOn(next);
+              if (!next && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+                window.speechSynthesis.cancel();
+              } else if (next && currentVoice) {
+                speakLine(currentVoice);
+              }
+            }}
+            title="Toggle Monster Voice"
+          >
+            {voiceOn ? '🗣️ VOICE' : '🤫 MUTE'}
+          </button>
+
+          <div
+            className={`bonus-timer-pill ${
+              left === 0 ? 'expired' : left <= 60 ? 'urgent' : ''
+            }`}
+          >
+            <span>{won ? 'FINAL' : left > 0 ? 'BONUS' : 'OVER'}</span>
+            <strong>{clock}</strong>
+          </div>
+        </div>
+      </div>
+
+      <section className={`arena-stage ${damage > 0 && !won ? 'hit' : ''}`}>
+        <div className="arena-header">
+          <div className="boss-title-block">
+            <div className="boss-tags">
+              <span className="element-pill">{chore.element}</span>
+              <span className="rank-tag">
+                {chore.rank} · {difficulty.label}
+              </span>
+            </div>
+            <h2>{won ? `${chore.monster} Defeated!` : chore.monster}</h2>
+          </div>
+          <span className="boss-objective-badge">{chore.name}</span>
+        </div>
+
+        {/* Monster Voice Speech Bubble */}
+        {before && !won && currentVoice && (
+          <button
+            type="button"
+            className="monster-speech-bubble"
+            onClick={() => {
+              const next = (voiceIdx + 1) % voices.length;
+              setVoiceIdx(next);
+              speakLine(voices[next]);
+            }}
+            title="Tap to hear next taunt"
+          >
+            <span className="speech-speaker">👹 {chore.monster}:</span> “{currentVoice}”
+          </button>
+        )}
+
+        <div className={`boss-visual-wrap ${won ? 'dead' : damage > 0 ? 'hit' : ''}`}>
+          <svg className="sigil-ring" viewBox="0 0 220 220" fill="none" aria-hidden="true">
+            <circle
+              cx="110"
+              cy="110"
+              r="104"
+              stroke={chore.accent}
+              strokeWidth="1.2"
+              strokeDasharray="10 8 2 8"
+            />
+            <circle cx="110" cy="6" r="3" fill={chore.accent} />
+            <circle cx="110" cy="214" r="3" fill={chore.accent} />
+          </svg>
+          <svg className="sigil-ring-inner" viewBox="0 0 180 180" fill="none" aria-hidden="true">
+            <circle
+              cx="90"
+              cy="90"
+              r="84"
+              stroke="#ffffff"
+              strokeOpacity="0.35"
+              strokeWidth="1"
+              strokeDasharray="4 10"
+            />
+          </svg>
+
+          <img className="boss-portrait" src={chore.image} alt={chore.monster} />
+
+          {/* Mess Monster SVG Attachments */}
+          {!won && <MessOverlay accessories={accessories} accent={chore.accent} />}
+
+          {strikeKey > 0 && (
+            <svg
+              key={`slash-${strikeKey}`}
+              className="slash-vfx"
+              viewBox="0 0 200 200"
+              fill="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M28 164 C74 108, 118 66, 174 28"
+                stroke="#fff7ed"
+                strokeWidth="7"
+                strokeLinecap="round"
+              />
+              <path
+                d="M28 164 C74 108, 118 66, 174 28"
+                stroke={chore.accent}
+                strokeWidth="14"
+                strokeOpacity="0.45"
+                strokeLinecap="round"
+              />
+            </svg>
+          )}
+
+          {strikeKey > 0 && damage > 0 && (
+            <div key={`dmg-${strikeKey}`} className="damage-pop">
+              -{damage} DMG!
+            </div>
+          )}
+
+          {won && <div className="slain-banner-overlay">BOSS VANQUISHED</div>}
+        </div>
+
+        {/* Mess Monster Trait Chips */}
+        {accessories.length > 0 && !won && (
+          <div className="mess-traits-row">
+            {accessories.map((acc) => (
+              <span key={acc} className="mess-trait-chip">
+                {ACCESSORY_META[acc]?.icon || '✨'} {ACCESSORY_META[acc]?.label || acc}
+              </span>
+            ))}
+          </div>
+        )}
+
+        <div className="hp-panel">
+          <div className="hp-meta">
+            <strong>
+              BOSS HP {messLevel ? `(MESS ${messLevel}/10)` : ''}
+            </strong>
+            <span>
+              {remainingHp} / {maxHp}
+            </span>
+          </div>
+          <div className="hp-bar-outer" aria-label="Monster health">
+            <div className="hp-bar-trail" style={{ width: `${hpPct}%` }} />
+            <div className="hp-bar-fill" style={{ width: `${hpPct}%` }} />
+            <div
+              className="hp-threshold"
+              style={{ left: `${100 - difficulty.winScore}%` }}
+              title={`${difficulty.winScore}% clear score required to slay`}
+            />
+          </div>
+          <div className="hp-hint">
+            <span>Clear {difficulty.winScore}%+ to slay</span>
+            <span>
+              {won
+                ? `+${earned} XP earned`
+                : `Reward: ${Math.round(100 * difficulty.xpMultiplier)}–${Math.round(
+                    150 * difficulty.xpMultiplier
+                  )} XP`}
+            </span>
+          </div>
+        </div>
+
+        {before && !won && (
+          <div className="bonus-track" aria-hidden="true">
+            <div className="bonus-fill" style={{ width: `${bonusPct}%` }} />
+          </div>
+        )}
+      </section>
+
+      {!before ? (
+        <>
+          <p className="mission-brief">
+            <strong>Phase 1 — Mess Scan:</strong> Capture a <strong>BEFORE</strong> photo of{' '}
+            <em>{chore.name.toLowerCase()}</em>. AI detects your mess to set the boss HP &amp;
+            custom accessories!
+          </p>
+          <Camera label="Take Before Photo" onPhoto={handleBeforePhoto} />
+        </>
+      ) : (
+        <>
+          {messSummary && (
+            <div className="mess-scan-banner">
+              <strong>🔍 {messSummary}</strong>
+              {messItems.length > 0 && (
+                <div className="mess-items-list">
+                  {messItems.map((item, idx) => (
+                    <span key={`${item}-${idx}`} className="mess-item-pill">
+                      {item}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          <div className={`evidence-grid ${after ? '' : 'single'}`}>
+            <figure className="evidence-card">
+              <img src={before} alt="Before" />
+              <figcaption className="evidence-tag">BEFORE</figcaption>
+              {scanningBefore && (
+                <div className="scanner-overlay">
+                  <div className="scanner-line" />
+                  <span className="scanner-text">DETECTING MESS…</span>
+                </div>
+              )}
+            </figure>
+
+            {after && (
+              <figure className="evidence-card">
+                <img src={after} alt="After" />
+                <figcaption className="evidence-tag">AFTER</figcaption>
+                {busy && (
+                  <div className="scanner-overlay">
+                    <div className="scanner-line" />
+                    <span className="scanner-text">AI COACH SCANNING…</span>
+                  </div>
+                )}
+              </figure>
+            )}
+          </div>
+
+          {error && (
+            <p className="error-banner" role="alert">
+              {error}
+            </p>
+          )}
+
+          {result && (
+            <div className={`verdict-card ${won ? 'win' : 'fail'}`} role="status">
+              <div className="verdict-head">
+                <strong>
+                  {!result.same_spot
+                    ? 'Different Spot Detected!'
+                    : won
+                      ? `Victory · +${earned} XP`
+                      : 'The Boss Survived'}
+                </strong>
+                <span className="dmg-chip">
+                  {result.score}% · -{damage} HP
+                </span>
+              </div>
+              <p className="verdict-comment">{result.comment}</p>
+
+              {/* AI Coach Feedback */}
+              {result.coach_tip && (
+                <div className="coach-box">
+                  <span className="coach-label">🧭 AI COACH</span>
+                  <p className="coach-tip-text">{result.coach_tip}</p>
+                  {Array.isArray(result.remaining_tasks) && result.remaining_tasks.length > 0 && (
+                    <ul className="coach-todo-list">
+                      {result.remaining_tasks.map((task, idx) => (
+                        <li key={idx}>• {task}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              )}
+
+              {/* Monster Diary Entry on Win */}
+              {won && result.diary_entry && (
+                <div className="victory-diary-box">
+                  <span className="coach-label">📖 {chore.monster}’s Diary</span>
+                  <p className="diary-quote">“{result.diary_entry}”</p>
+                </div>
+              )}
+
+              {result.simulated && (
+                <p className="demo-note">
+                  DEMO MODE · No GEMINI_API_KEY configured (simulated judge).
+                </p>
+              )}
+            </div>
+          )}
+
+          {!busy && !scanningBefore && !won && (
+            <Camera
+              label={after ? 'Retake After Photo' : 'Done? Strike with After Photo'}
+              onPhoto={check}
+            />
+          )}
+        </>
+      )}
+
+      <button
+        type="button"
+        className={won ? 'cta-primary cta-victory' : 'cta-secondary'}
+        onClick={() => {
+          uiSound();
+          onExit();
+        }}
+        disabled={busy || scanningBefore}
+      >
+        {won ? 'Claim Victory & Return' : 'Back to Raid Board'}
+      </button>
+    </div>
+  );
+}
