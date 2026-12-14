@@ -2,11 +2,20 @@
 import { useEffect, useState } from 'react';
 import Alarm from './Alarm';
 import ActiveOperations from './ActiveOperations';
+import ArmoryModal from './ArmoryModal';
+import BossVisual from './BossVisual';
 import HouseholdRoutinePanel from './HouseholdRoutinePanel';
+import MonsterDiaryModal from './MonsterDiaryModal';
 import Quest from './Quest';
 import StoryWidget from './StoryWidget';
+import SummonBossModal from './SummonBossModal';
+import VictoryCardModal from './VictoryCardModal';
 import WeeklyReportModal from './WeeklyReportModal';
-import MonsterDiaryModal from './MonsterDiaryModal';
+import { CHORES } from '../lib/chores';
+import { getGearBonuses, HERO_GEAR } from '../lib/gear';
+import { PETS } from '../lib/gameData';
+import { HeroAvatar, PetIllustration } from './Artwork';
+import { AchievementBanner, FloatingRewards, LevelUpModal } from './GameFeedback';
 import DailyChestModal from './DailyChestModal';
 import RestModal from './RestModal';
 import ShopView from './ShopView';
@@ -14,12 +23,9 @@ import KingdomView from './KingdomView';
 import PetsView from './PetsView';
 import TeamView from './TeamView';
 import ProfileView from './ProfileView';
-import { HeroAvatar, PetIllustration } from './Artwork';
-import { AchievementBanner, FloatingRewards, LevelUpModal } from './GameFeedback';
-import { CHORES } from '../lib/chores';
-import { PETS } from '../lib/gameData';
 import {
   acceptQuickMission,
+  addCustomChore,
   applyWin,
   buildOrUpgradeKingdom,
   canClaimDailyChest,
@@ -47,11 +53,13 @@ import {
   pauseBackgroundOperation,
   purchaseItem,
   recordFail,
+  removeCustomChore,
   resetDemoChores,
   resetHouseholdRoutine,
   resumeBackgroundOperation,
   savePlan,
   saveStory,
+  toggleGear,
   selectActivePet,
   startBackgroundOperation,
   unequipSlot,
@@ -96,6 +104,9 @@ export default function Home() {
     coins: 0,
     streak: 0,
     done: [],
+    combo: 0,
+    equippedGear: ['broom_blade'],
+    customChores: [],
     difficulty: { tier: 1, winStreak: 0, failCount: 0 },
     history: {},
     diary: [],
@@ -120,6 +131,9 @@ export default function Home() {
   const [hydrated, setHydrated] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [showDiary, setShowDiary] = useState(false);
+  const [showArmory, setShowArmory] = useState(false);
+  const [showSummon, setShowSummon] = useState(false);
+  const [showCard, setShowCard] = useState(false);
   const [showChest, setShowChest] = useState(false);
   const [showRest, setShowRest] = useState(false);
   const [confirmReset, setConfirmReset] = useState(false);
@@ -133,6 +147,7 @@ export default function Home() {
     setHydrated(true);
   }, []);
 
+  const allChores = [...CHORES, ...(progress.customChores || [])];
   // Sync active background theme onto document root for full-page ambiance
   useEffect(() => {
     if (typeof document !== 'undefined') {
@@ -172,6 +187,8 @@ export default function Home() {
   const { level, levelXp, levelPct } = getLevelInfo(progress.xp);
   const rankTitle = RANKS[Math.min(RANKS.length - 1, level - 1)];
   const difficulty = getDifficultyConfig(progress.difficulty?.tier);
+  const gearBonuses = getGearBonuses(progress.equippedGear || []);
+  const equippedItems = HERO_GEAR.filter((g) => (progress.equippedGear || []).includes(g.id));
 
   const ringRadius = 29;
   const ringCirc = 2 * Math.PI * ringRadius;
@@ -197,12 +214,12 @@ export default function Home() {
   ).length;
 
   const orderedChores = activePlan?.order?.length
-    ? [...CHORES].sort((a, b) => {
+    ? [...allChores].sort((a, b) => {
         const ia = activePlan.order.indexOf(a.id);
         const ib = activePlan.order.indexOf(b.id);
         return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib);
       })
-    : CHORES;
+    : allChores;
 
   function toggleAudio() {
     const next = !soundOff;
@@ -254,6 +271,20 @@ export default function Home() {
           >
             <span>🎁</span>
             {chestReady && <span className="chest-dot" aria-label="Reward ready" />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-pill"
+            onClick={() => {
+              unlockSound();
+              uiSound();
+              setShowArmory(true);
+            }}
+            title="Hero Armory"
+          >
+            <span>⚔️</span>
+            <span>{equippedItems.length}</span>
           </button>
 
           <button
@@ -326,6 +357,8 @@ export default function Home() {
         <Quest
           chore={chore}
           difficulty={difficulty}
+          gearBonuses={gearBonuses}
+          combo={progress.combo || 0}
           soundOff={soundOff}
           activePetId={progress.activePet}
           activePetState={activePetState}
@@ -706,19 +739,41 @@ export default function Home() {
 
           {/* RIGHT COLUMN: Active Boss Encounters, Chore Progress, Recent Achievements, Rest */}
           <div className="raid-col-right">
-            {clearedCount === CHORES.length && (
+            {clearedCount === allChores.length && (
               <div className="conquered-banner" role="status">
                 <span style={{ fontSize: 28 }}>🏆</span>
-                <div>
+                <div style={{ flex: 1 }}>
                   <strong>MORNING CONQUERED!</strong>
-                  <span>All {CHORES.length} dawn bosses defeated (+100 🪙 bonus earned).</span>
+                  <span>All {allChores.length} dawn bosses defeated (+100 🪙 bonus earned).</span>
                 </div>
+                <button
+                  type="button"
+                  className="btn-micro"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setShowCard(true);
+                  }}
+                >
+                  🪪 SHARE
+                </button>
               </div>
             )}
 
             <div className="section-head">
               <h2>Active Boss Encounters</h2>
               <div className="section-head-right">
+                <button
+                  type="button"
+                  className="btn-micro"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setShowSummon(true);
+                  }}
+                >
+                  + SUMMON BOSS
+                </button>
                 <span>
                   +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 20–50
                 </span>
@@ -744,51 +799,63 @@ export default function Home() {
                 const inPlan = planStep !== undefined && planStep >= 0;
 
                 return (
-                  <button
-                    key={c.id}
-                    type="button"
-                    className={`boss-card ${defeated ? 'defeated' : ''} ${inPlan && !defeated ? 'planned' : ''}`}
-                    style={{ '--boss-accent': c.accent, '--boss-glow': c.glow }}
-                    disabled={defeated}
-                    onClick={() => {
-                      unlockSound();
-                      uiSound();
-                      setChore(c);
-                    }}
-                  >
-                    <div className="boss-thumb-frame">
-                      <img className="boss-thumb-img" src={c.image} alt={c.monster} />
-                      {defeated && <span className="boss-slain-stamp">SLAIN</span>}
-                    </div>
-
-                    <div className="boss-info">
-                      <div className="boss-tags">
-                        {inPlan && !defeated && (
-                          <span className="plan-step-pill">STEP #{planStep + 1}</span>
-                        )}
-                        <span className="element-pill">{c.element}</span>
-                        <span className="rank-tag">
-                          {c.difficulty.toUpperCase()} · {c.estMinutes}m
-                        </span>
+                  <div key={c.id} className="boss-row-wrap">
+                    <button
+                      type="button"
+                      className={`boss-card ${defeated ? 'defeated' : ''} ${inPlan && !defeated ? 'planned' : ''}`}
+                      style={{ '--boss-accent': c.accent, '--boss-glow': c.glow }}
+                      disabled={defeated}
+                      onClick={() => {
+                        unlockSound();
+                        uiSound();
+                        setChore(c);
+                      }}
+                    >
+                      <div className="boss-thumb-frame">
+                        <BossVisual chore={c} className="boss-thumb-img" />
+                        {defeated && <span className="boss-slain-stamp">SLAIN</span>}
                       </div>
-                      <h3 className="boss-name">{c.monster}</h3>
-                      <p className="boss-chore">{c.name}</p>
-                      <p className="boss-taunt">{c.taunt}</p>
-                    </div>
 
-                    <div className="boss-cta">
-                      {defeated ? (
-                        <span className="slain-pill">✓ CLEARED</span>
-                      ) : (
-                        <>
-                          <span className="xp-pill">
-                            +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 {c.coinReward}
+                      <div className="boss-info">
+                        <div className="boss-tags">
+                          {inPlan && !defeated && (
+                            <span className="plan-step-pill">STEP #{planStep + 1}</span>
+                          )}
+                          <span className="element-pill">{c.element}</span>
+                          <span className="rank-tag">
+                            {(c.difficulty || 'medium').toUpperCase()} · {c.estMinutes}m
                           </span>
-                          <span className="raid-arrow">RAID →</span>
-                        </>
-                      )}
-                    </div>
-                  </button>
+                        </div>
+                        <h3 className="boss-name">{c.monster}</h3>
+                        <p className="boss-chore">{c.name}</p>
+                        <p className="boss-taunt">{c.taunt}</p>
+                      </div>
+
+                      <div className="boss-cta">
+                        {defeated ? (
+                          <span className="slain-pill">✓ CLEARED</span>
+                        ) : (
+                          <>
+                            <span className="xp-pill">
+                              +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 {c.coinReward || 20}
+                            </span>
+                            <span className="raid-arrow">RAID →</span>
+                          </>
+                        )}
+                      </div>
+                    </button>
+
+                    {c.custom && (
+                      <button
+                        type="button"
+                        className="btn-delete-custom"
+                        title="Banish custom boss"
+                        onClick={() => setProgress((p) => removeCustomChore(p, c.id))}
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -849,6 +916,28 @@ export default function Home() {
       )}
       {showDiary && (
         <MonsterDiaryModal diary={progress.diary} onClose={() => setShowDiary(false)} />
+      )}
+      {showArmory && (
+        <ArmoryModal
+          progress={progress}
+          onToggleGear={(gearId) => setProgress((p) => toggleGear(p, gearId))}
+          onClose={() => setShowArmory(false)}
+        />
+      )}
+      {showSummon && (
+        <SummonBossModal
+          onSummon={(newBoss) => setProgress((p) => addCustomChore(p, newBoss))}
+          onClose={() => setShowSummon(false)}
+        />
+      )}
+      {showCard && (
+        <VictoryCardModal
+          progress={progress}
+          level={level}
+          rankTitle={rankTitle}
+          totalBosses={allChores.length}
+          onClose={() => setShowCard(false)}
+        />
       )}
       {showChest && (
         <DailyChestModal

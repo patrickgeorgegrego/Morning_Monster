@@ -14,6 +14,18 @@ const ACCESSORY_IDS = [
   'wrapper_horns',
 ];
 
+const ELEMENT_PALETTE = [
+  { element: 'EMBER', accent: '#ff6b4a', glow: 'rgba(255, 107, 74, 0.42)', icon: '🔥' },
+  { element: 'FROST', accent: '#8b7dff', glow: 'rgba(139, 125, 255, 0.42)', icon: '❄️' },
+  { element: 'TOXIC', accent: '#2ee59d', glow: 'rgba(46, 229, 157, 0.40)', icon: '🧪' },
+  { element: 'HYDRO', accent: '#38d9f5', glow: 'rgba(56, 217, 245, 0.40)', icon: '💧' },
+  { element: 'ARCANE', accent: '#f45dff', glow: 'rgba(244, 93, 255, 0.42)', icon: '⚡' },
+];
+
+function resolveChore(choreId, choreMeta) {
+  return CHORES.find((c) => c.id === choreId) || (choreMeta?.id ? choreMeta : null);
+}
+
 function sanitizeAccessories(list, fallback) {
   if (!Array.isArray(list)) return fallback;
   const valid = list.filter((id) => ACCESSORY_IDS.includes(id));
@@ -21,15 +33,22 @@ function sanitizeAccessories(list, fallback) {
 }
 
 function buildSimulatedBefore(chore, hpMultiplier) {
-  const messLevel = 5 + (chore.id.length % 4); // 5..8
+  const messLevel = 5 + (chore.id.length % 4);
   const maxHp = Math.round((70 + messLevel * 7) * hpMultiplier);
+  const defaultMess = chore.defaultMess || ['morning clutter', 'crooked corner', 'stray item'];
+  const defaultAcc = chore.defaultAccessories || ['sock_ears', 'wrapper_horns'];
+  const defaultVoices = chore.defaultVoices || [
+    `Wait... you actually plan to ${chore.name.toLowerCase()}? I doubt it!`,
+    'Leave it messy for just five more minutes!',
+    'My chaos grows stronger every second you hesitate!',
+  ];
   return {
     messLevel,
     maxHp,
-    messItems: chore.defaultMess,
-    accessories: chore.defaultAccessories,
-    messSummary: `Mess scan locked: ${chore.defaultMess.join(', ')} fueling ${chore.monster}!`,
-    voices: chore.defaultVoices,
+    messItems: defaultMess,
+    accessories: defaultAcc,
+    messSummary: `Mess scan locked: ${defaultMess.join(', ')} fueling ${chore.monster}!`,
+    voices: defaultVoices,
     simulated: true,
   };
 }
@@ -49,7 +68,7 @@ function buildSimulatedStory({ level, streak, doneCount, dateStr }) {
     {
       title: 'Echoes of the Tidy Blade',
       mood: 'SOLAR SURGE',
-      text: `Your ${streak || 1}-day streak burns brighter than yesterday's espresso. Six monsters stand between you and total morning clarity—${doneCount} already fallen, the rest trembling.`,
+      text: `Your ${streak || 1}-day streak burns brighter than yesterday's espresso. The dawn bosses tremble—${doneCount} already fallen, the rest waiting for your blade.`,
     },
   ];
   const pick = chapters[(level + streak + new Date().getDate()) % chapters.length];
@@ -73,13 +92,45 @@ function buildSimulatedPlan({ minutes, energy, doneIds, selectedIds, customDurat
   return { ...schedule, simulated: true };
 }
 
+function buildSimulatedCustomBoss(name, estMinutes) {
+  const cleanName = name.trim();
+  const words = cleanName.replace(/[^a-zA-Z0-9 ]/g, '').split(/\s+/).filter(Boolean);
+  const first = words[0] ? words[0][0].toUpperCase() + words[0].slice(1) : 'Chaos';
+  const theme = ELEMENT_PALETTE[cleanName.length % ELEMENT_PALETTE.length];
+  const monster = `${first} Fiend`;
+  return {
+    id: `custom-${Date.now()}`,
+    name: cleanName,
+    monster,
+    icon: theme.icon,
+    image: null,
+    element: theme.element,
+    rank: 'CUSTOM BOSS',
+    estMinutes,
+    accent: theme.accent,
+    glow: theme.glow,
+    taunt: `Thrives whenever "${cleanName}" gets postponed.`,
+    done: `${cleanName.toLowerCase()} is visibly completed`,
+    defaultMess: ['scattered clutter', 'unfinished corner', 'procrastination aura'],
+    defaultAccessories: ['wrapper_horns', 'cable_tangle'],
+    defaultVoices: [
+      `Do you really feel like doing "${cleanName}" right now?`,
+      'Just scroll for five more minutes instead!',
+      'Leave it for future you—future you loves surprises!',
+    ],
+    defaultDiary: `Dear Diary: The human actually finished "${cleanName}" ahead of schedule. My reign of procrastination ended in seconds.`,
+    custom: true,
+    simulated: true,
+  };
+}
+
 export async function POST(request) {
   try {
     const body = await request.json();
     const { action } = body;
 
     if (action === 'before') {
-      const chore = CHORES.find((c) => c.id === body.choreId);
+      const chore = resolveChore(body.choreId, body.choreMeta);
       const hpMultiplier = Math.max(0.8, Math.min(1.8, Number(body.hpMultiplier) || 1));
       if (!chore || !body.before) {
         return Response.json({ error: 'Missing chore or before photo' }, { status: 400 });
@@ -91,7 +142,6 @@ Inspect this BEFORE photo for the chore "${chore.name}" (Boss: ${chore.monster})
 2. List 2 to 4 concrete messy objects/issues you actually see in the photo (short phrases like "tangled duvet", "sock on floor", "dirty mug", "crooked pillow").
 3. Pick 2 or 3 visual monster accessory IDs from ONLY this list that match the mess in the photo:
    ${ACCESSORY_IDS.join(', ')}
-   (e.g., sock_ears if socks/clothes, pillow_crown if pillows/bedding, mug_hat if mugs/cups, spoon_wand if utensils/dishes, cable_tangle if cords/messy bag, bubble_aura if sink/water, dry_cracks if dry plant/soil, wrapper_horns if clutter/wrappers).
 4. Write 1 crisp summary line ("messSummary") and 3 short playful monster voice lines ("voices") teasing the player about their specific mess in the photo.
 
 Reply ONLY in JSON:
@@ -117,13 +167,13 @@ Reply ONLY in JSON:
         messItems:
           Array.isArray(out.messItems) && out.messItems.length
             ? out.messItems.slice(0, 4).map(String)
-            : chore.defaultMess,
-        accessories: sanitizeAccessories(out.accessories, chore.defaultAccessories),
+            : chore.defaultMess || ['morning clutter'],
+        accessories: sanitizeAccessories(out.accessories, chore.defaultAccessories || ['wrapper_horns']),
         messSummary: String(out.messSummary || `${chore.monster} absorbs your morning mess!`),
         voices:
           Array.isArray(out.voices) && out.voices.length
             ? out.voices.slice(0, 4).map(String)
-            : chore.defaultVoices,
+            : chore.defaultVoices || [],
         simulated: false,
       });
     }
@@ -133,10 +183,15 @@ Reply ONLY in JSON:
       const streak = Number(body.streak) || 0;
       const doneCount = Number(body.doneCount) || 0;
       const difficultyLabel = String(body.difficultyLabel || 'RECRUIT');
-      const dateStr = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' });
+      const totalBosses = Number(body.totalBosses) || CHORES.length;
+      const dateStr = new Date().toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'short',
+        day: 'numeric',
+      });
 
       const prompt = `Write a short, punchy RPG morning story chapter for "Morning Raid" (where household chores are monsters).
-Player state: Date=${dateStr}, Level=${level}, Streak=${streak} days, Difficulty=${difficultyLabel}, Bosses defeated today=${doneCount}/${CHORES.length}.
+Player state: Date=${dateStr}, Level=${level}, Streak=${streak} days, Difficulty=${difficultyLabel}, Bosses defeated today=${doneCount}/${totalBosses}.
 Reply ONLY in JSON:
 {
   "chapterNumber": ${Math.max(1, streak + level)},
@@ -252,6 +307,61 @@ Reply ONLY in JSON: { "note": "string" }`;
       return Response.json({
         schedule,
         note: String(out.note || defaultNote),
+        simulated: false,
+      });
+    }
+
+    if (action === 'create_boss') {
+      const name = String(body.name || '').trim();
+      const estMinutes = Math.max(1, Math.min(45, Number(body.estMinutes) || 5));
+      if (!name) {
+        return Response.json({ error: 'Enter a chore name first' }, { status: 400 });
+      }
+
+      const prompt = `Turn this real-life morning task into a funny RPG boss monster for "Morning Raid": "${name}" (estimated ${estMinutes} mins).
+Pick element from EMBER, FROST, TOXIC, HYDRO, ARCANE.
+Pick 2 accessories from: ${ACCESSORY_IDS.join(', ')}.
+Reply ONLY in JSON:
+{
+  "monster": "2-word funny boss name e.g. Clutter Kraken",
+  "element": "EMBER",
+  "icon": "one emoji",
+  "taunt": "short 6-word boss flavor tagline",
+  "done": "condition when completed e.g. the desk is clear and organized",
+  "defaultMess": ["mess1", "mess2"],
+  "defaultAccessories": ["cable_tangle", "wrapper_horns"],
+  "defaultVoices": ["tease 1", "tease 2", "tease 3"],
+  "defaultDiary": "funny 2-sentence complaint when defeated"
+}`;
+
+      const res = await callGeminiJson({ prompt });
+      if (res.simulated) {
+        return Response.json(buildSimulatedCustomBoss(name, estMinutes));
+      }
+
+      const out = res.data || {};
+      const theme =
+        ELEMENT_PALETTE.find((t) => t.element === String(out.element || '').toUpperCase()) ||
+        ELEMENT_PALETTE[0];
+
+      return Response.json({
+        id: `custom-${Date.now()}`,
+        name,
+        monster: String(out.monster || 'Chaos Fiend'),
+        icon: String(out.icon || theme.icon),
+        image: null,
+        element: theme.element,
+        rank: 'CUSTOM BOSS',
+        estMinutes,
+        accent: theme.accent,
+        glow: theme.glow,
+        taunt: String(out.taunt || `Guards "${name}" every morning.`),
+        done: String(out.done || `${name.toLowerCase()} is completed`),
+        defaultMess: Array.isArray(out.defaultMess) ? out.defaultMess.slice(0, 3).map(String) : ['clutter'],
+        defaultAccessories: sanitizeAccessories(out.defaultAccessories, ['wrapper_horns', 'cable_tangle']),
+        defaultVoices: Array.isArray(out.defaultVoices) ? out.defaultVoices.slice(0, 3).map(String) : [],
+        defaultDiary: String(out.defaultDiary || 'Dear Diary: Defeated too fast!'),
+        custom: true,
         simulated: false,
       });
     }
