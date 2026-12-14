@@ -22,7 +22,8 @@ export default function ProfileView({ progress, rankTitle, onEquip, onUnequip })
 
   return (
     <section className="view-stack">
-      <div className="panel profile-hero-card">
+      <div className="profile-workspace-grid">
+        <div className="panel profile-hero-card">
         <div className="profile-top">
           <HeroAvatar skin={equipped.skin} accessory={equipped.accessory} size={80} />
           <div className="profile-identity">
@@ -76,6 +77,7 @@ export default function ProfileView({ progress, rankTitle, onEquip, onUnequip })
         )}
       </div>
 
+      <div className="profile-right-col">
       <div className="category-pills">
         <button
           type="button"
@@ -177,6 +179,8 @@ export default function ProfileView({ progress, rankTitle, onEquip, onUnequip })
           })}
         </div>
       )}
+      </div>
+      </div>
     </section>
   );
 }

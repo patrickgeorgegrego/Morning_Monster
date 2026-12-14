@@ -561,6 +561,9 @@ export default function Quest({
                   {rewardInfo.boosterBonusXp > 0 && (
                     <span>🧪 XP Booster Bonus: +{rewardInfo.boosterBonusXp} XP</span>
                   )}
+                  {rewardInfo.timeComboAssistXp > 0 && (
+                    <span>⏳ Time Combo Parallel Bonus: +{rewardInfo.timeComboAssistXp} XP</span>
+                  )}
                 </div>
               )}
 

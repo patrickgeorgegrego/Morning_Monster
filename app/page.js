@@ -1,11 +1,14 @@
 'use client';
 import { useEffect, useState } from 'react';
 import Alarm from './Alarm';
+import ActiveOperations from './ActiveOperations';
+import HouseholdRoutinePanel from './HouseholdRoutinePanel';
 import Quest from './Quest';
-import RoutinePlanner from './RoutinePlanner';
+import StoryWidget from './StoryWidget';
 import WeeklyReportModal from './WeeklyReportModal';
 import MonsterDiaryModal from './MonsterDiaryModal';
 import DailyChestModal from './DailyChestModal';
+import RestModal from './RestModal';
 import ShopView from './ShopView';
 import KingdomView from './KingdomView';
 import PetsView from './PetsView';
@@ -16,15 +19,21 @@ import { AchievementBanner, FloatingRewards, LevelUpModal } from './GameFeedback
 import { CHORES } from '../lib/chores';
 import { PETS } from '../lib/gameData';
 import {
+  acceptQuickMission,
   applyWin,
   buildOrUpgradeKingdom,
   canClaimDailyChest,
+  cancelBackgroundOperation,
   claimDailyChest,
   claimTeamMission,
+  completeBackgroundOperation,
+  completeCheckpoint,
+  completeQuickMission,
   contributeToTeam,
   createCustomTeam,
   equipItem,
   equipPetAccessory,
+  generateHouseholdRoutine,
   getAchievementProgress,
   getDifficultyConfig,
   getLevelInfo,
@@ -34,13 +43,20 @@ import {
   joinDemoTeam,
   leaveTeam,
   load,
+  markOperationAlerts,
+  pauseBackgroundOperation,
   purchaseItem,
   recordFail,
+  resetDemoChores,
+  resetHouseholdRoutine,
+  resumeBackgroundOperation,
   savePlan,
   saveStory,
   selectActivePet,
+  startBackgroundOperation,
   unequipSlot,
   unlockPet,
+  updateHouseholdTaskStatus,
 } from '../lib/progress';
 import {
   achievementSound,
@@ -48,6 +64,7 @@ import {
   setMuted,
   uiSound,
   unlockSound,
+  winSound,
 } from '../lib/sound';
 
 const RANKS = [
@@ -61,6 +78,8 @@ const RANKS = [
 
 const NAV_TABS = [
   { id: 'raid', label: 'Raid', icon: '⚔️' },
+  { id: 'household', label: 'Household Deadline', icon: '🏠' },
+  { id: 'operations', label: 'Parallel Operations', icon: '⏱️' },
   { id: 'kingdom', label: 'Kingdom', icon: '🏝️' },
   { id: 'shop', label: 'Shop', icon: '🛒' },
   { id: 'pets', label: 'Pets', icon: '🐾' },
@@ -90,12 +109,20 @@ export default function Home() {
     dailyReward: { lastClaimDate: '', streakDay: 0, totalClaims: 0 },
     achievements: {},
     team: null,
+    activeOperations: [],
+    operationHistory: [],
+    acceptedQuickMissions: [],
+    completedQuickMissions: [],
+    totalTimeSavedMin: 0,
+    timeComboCount: 0,
   });
   const [soundOff, setSoundOff] = useState(false);
   const [hydrated, setHydrated] = useState(false);
   const [showReport, setShowReport] = useState(false);
   const [showDiary, setShowDiary] = useState(false);
   const [showChest, setShowChest] = useState(false);
+  const [showRest, setShowRest] = useState(false);
+  const [confirmReset, setConfirmReset] = useState(false);
 
   const [floatingToasts, setFloatingToasts] = useState([]);
   const [achToasts, setAchToasts] = useState([]);
@@ -160,7 +187,14 @@ export default function Home() {
   const activePetStage = activePetDef ? getPetStage(activePetDef, activePetState) : null;
 
   const achievementList = getAchievementProgress(progress);
-  const unlockedAchCount = achievementList.filter((a) => a.unlocked).length;
+  const unlockedAchList = achievementList.filter((a) => a.unlocked);
+  const unlockedAchCount = unlockedAchList.length;
+  const recentAchievements = unlockedAchList.length
+    ? unlockedAchList.slice(-3).reverse()
+    : achievementList.slice(0, 3);
+  const runningOpsCount = (progress.activeOperations || []).filter(
+    (op) => op.status === 'RUNNING'
+  ).length;
 
   const orderedChores = activePlan?.order?.length
     ? [...CHORES].sort((a, b) => {
@@ -277,6 +311,9 @@ export default function Home() {
             >
               <span className="nav-ic">{t.icon}</span>
               <span className="nav-lbl">{t.label}</span>
+              {t.id === 'operations' && runningOpsCount > 0 && (
+                <span className="nav-mini-badge ops">{runningOpsCount}</span>
+              )}
               {t.id === 'profile' && unlockedAchCount > 0 && (
                 <span className="nav-mini-badge">{unlockedAchCount}</span>
               )}
@@ -308,6 +345,95 @@ export default function Home() {
             setChore(null);
             setStarted(false);
           }}
+        />
+      ) : activeTab === 'household' ? (
+        <HouseholdRoutinePanel
+          progress={progress}
+          onGenerateRoutine={(payload) =>
+            setProgress((p) => generateHouseholdRoutine(p, payload))
+          }
+          onTaskAction={(taskId, action, extraMin) => {
+            const res = updateHouseholdTaskStatus(progress, taskId, action, extraMin);
+            if (res.ok) {
+              setProgress(res.next);
+              if (res.xpEarned > 0 || res.coinsEarned > 0 || res.unlockedAchievements?.length) {
+                triggerRewardEvents({
+                  xpEarned: res.xpEarned,
+                  coinsEarned: res.coinsEarned,
+                  leveledUp: res.leveledUp,
+                  newLevel: res.newLevel,
+                  unlockedAchievements: res.unlockedAchievements,
+                });
+              }
+            }
+            return res;
+          }}
+          onResetRoutine={() => setProgress((p) => resetHouseholdRoutine(p))}
+          onStartBossQuest={(bossChore) => setChore(bossChore)}
+        />
+      ) : activeTab === 'operations' ? (
+        <ActiveOperations
+          progress={progress}
+          onStartOp={(choreId, customMins) => {
+            const res = startBackgroundOperation(progress, choreId, customMins);
+            if (res.ok) {
+              setProgress(res.next);
+              triggerRewardEvents({
+                xpEarned: res.xpEarned,
+                leveledUp: res.leveledUp,
+                newLevel: res.newLevel,
+                unlockedAchievements: res.unlockedAchievements,
+              });
+            }
+            return res;
+          }}
+          onPauseOp={(instanceId) =>
+            setProgress((p) => pauseBackgroundOperation(p, instanceId))
+          }
+          onResumeOp={(instanceId) =>
+            setProgress((p) => resumeBackgroundOperation(p, instanceId))
+          }
+          onCancelOp={(instanceId) =>
+            setProgress((p) => cancelBackgroundOperation(p, instanceId))
+          }
+          onCompleteOp={(instanceId) => {
+            const res = completeBackgroundOperation(progress, instanceId);
+            if (res.ok) {
+              setProgress(res.next);
+              triggerRewardEvents({
+                xpEarned: res.xpEarned,
+                coinsEarned: res.coinsEarned,
+                leveledUp: res.leveledUp,
+                newLevel: res.newLevel,
+                unlockedAchievements: res.unlockedAchievements,
+              });
+            }
+            return res;
+          }}
+          onCompleteCheckpoint={(instanceId, cpId) =>
+            setProgress((p) => completeCheckpoint(p, instanceId, cpId))
+          }
+          onMarkAlerts={(updates) =>
+            setProgress((p) => markOperationAlerts(p, updates))
+          }
+          onAcceptSuggestion={(quickId) =>
+            setProgress((p) => acceptQuickMission(p, quickId))
+          }
+          onCompleteQuickMission={(quickId) => {
+            const res = completeQuickMission(progress, quickId);
+            if (res.ok) {
+              setProgress(res.next);
+              triggerRewardEvents({
+                xpEarned: res.xpEarned,
+                coinsEarned: res.coinsEarned,
+                leveledUp: res.leveledUp,
+                newLevel: res.newLevel,
+                unlockedAchievements: res.unlockedAchievements,
+              });
+            }
+            return res;
+          }}
+          onStartBossQuest={(bossChore) => setChore(bossChore)}
         />
       ) : activeTab === 'shop' ? (
         <ShopView
@@ -400,255 +526,322 @@ export default function Home() {
           onUnequip={(slot) => setProgress((p) => unequipSlot(p, slot))}
         />
       ) : (
-        /* ==================== MAIN RAID DASHBOARD ==================== */
-        <>
-          <section className="panel hero-widget">
-            <div className="hero-top">
-              <button
-                type="button"
-                className="avatar-ring-btn"
-                onClick={() => {
-                  unlockSound();
-                  uiSound();
-                  setActiveTab('profile');
-                }}
-                title="Open Hero Profile"
-              >
-                <div className="level-ring-wrap" aria-label={`Level ${level}`}>
-                  <svg className="level-ring-svg" viewBox="0 0 68 68">
-                    <defs>
-                      <linearGradient id="xpGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                        <stop offset="0%" stopColor="#ff6b4a" />
-                        <stop offset="100%" stopColor="#fbbf24" />
-                      </linearGradient>
-                    </defs>
-                    <circle className="level-ring-track" cx="34" cy="34" r={ringRadius} />
-                    <circle
-                      className="level-ring-fill"
-                      cx="34"
-                      cy="34"
-                      r={ringRadius}
-                      strokeDasharray={ringCirc}
-                      strokeDashoffset={ringOffset}
-                    />
-                  </svg>
-                  <div className="level-core">
-                    <small>LVL</small>
-                    <strong>{level}</strong>
-                  </div>
-                </div>
-              </button>
-
-              <div className="hero-meta">
-                <div className="hero-rank-row">
-                  <span className="rank-title">{rankTitle}</span>
-                  <div className="hero-badges-right">
-                    <button
-                      type="button"
-                      className="coin-badge-btn"
-                      onClick={() => {
-                        unlockSound();
-                        uiSound();
-                        setActiveTab('shop');
-                      }}
-                      title="Open Coin Shop"
-                    >
-                      🪙 {progress.coins || 0}
-                    </button>
-                    <span className="streak-badge">🔥 {progress.streak}D</span>
-                  </div>
-                </div>
-                <div className="xp-bar-track">
-                  <div className="xp-bar-fill" style={{ width: `${levelPct}%` }} />
-                </div>
-                <div className="xp-stats-row">
-                  <span>{progress.xp} XP</span>
-                  <span className="diff-badge">
-                    ⚔️ {difficulty.label} (T{difficulty.tier})
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            {/* Compact Companion & Realm Quick Strip */}
-            <div className="hero-companion-strip">
-              <button
-                type="button"
-                className="companion-pill"
-                onClick={() => {
-                  unlockSound();
-                  uiSound();
-                  setActiveTab('pets');
-                }}
-              >
-                {activePetDef && activePetStage ? (
-                  <>
-                    <PetIllustration
-                      petId={activePetDef.id}
-                      stageIndex={activePetStage.stageIndex}
-                      accessory={activePetState?.accessory}
-                      size={26}
-                    />
-                    <span>
-                      {activePetDef.name} · Lv.{activePetStage.level}
-                    </span>
-                  </>
-                ) : (
-                  <span>🐾 Adopt a Pet</span>
-                )}
-              </button>
-
-              <button
-                type="button"
-                className="companion-pill"
-                onClick={() => {
-                  unlockSound();
-                  uiSound();
-                  setActiveTab('kingdom');
-                }}
-              >
-                <span>
-                  🏝️ Kingdom ({Object.keys(progress.kingdom?.buildings || {}).length}/6)
-                </span>
-              </button>
-
-              <button
-                type="button"
-                className="companion-pill hero-mini-avatar"
-                onClick={() => {
-                  unlockSound();
-                  uiSound();
-                  setActiveTab('profile');
-                }}
-                title="View Profile & Trophies"
-              >
-                <HeroAvatar
-                  skin={progress.equipped?.skin}
-                  accessory={progress.equipped?.accessory}
-                  size={24}
-                />
-                <span>🏆 {unlockedAchCount}</span>
-              </button>
-            </div>
-
-            <div className="raid-progress-strip">
-              <div className="raid-pips" aria-label={`${clearedCount} of ${CHORES.length} bosses defeated`}>
-                {CHORES.map((c) => (
-                  <span
-                    key={c.id}
-                    className={`raid-pip ${progress.done.includes(c.id) ? 'cleared' : ''}`}
-                  />
-                ))}
-              </div>
-              <span className="raid-count">
-                {clearedCount} / {CHORES.length} SLAIN
-              </span>
-            </div>
-          </section>
-
-          {chestReady && (
-            <button
-              type="button"
-              className="daily-chest-cta"
-              onClick={() => {
-                unlockSound();
-                uiSound();
-                setShowChest(true);
-              }}
-            >
-              <span className="chest-cta-icon">🎁</span>
-              <div>
-                <strong>Daily Reward Chest Ready!</strong>
-                <span>Tap to claim today&apos;s free Gold Coins, XP &amp; loot.</span>
-              </div>
-              <span className="raid-arrow">OPEN →</span>
-            </button>
-          )}
-
-          <Alarm silenced={started} />
-
-          <RoutinePlanner
-            progress={progress}
-            ready={hydrated}
-            level={level}
-            difficultyLabel={difficulty.label}
-            onSaveStory={(story) => setProgress((p) => saveStory(p, story))}
-            onSavePlan={(plan) => setProgress((p) => savePlan(p, plan))}
-          />
-
-          {clearedCount === CHORES.length && (
-            <div className="conquered-banner" role="status">
-              <span style={{ fontSize: 28 }}>🏆</span>
-              <div>
-                <strong>MORNING CONQUERED!</strong>
-                <span>All {CHORES.length} dawn bosses defeated (+100 🪙 bonus earned).</span>
-              </div>
-            </div>
-          )}
-
-          <div className="section-head">
-            <h2>Active Boss Encounters</h2>
-            <span>
-              +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 20–50
-            </span>
-          </div>
-
-          <div className="boss-list">
-            {orderedChores.map((c) => {
-              const defeated = progress.done.includes(c.id);
-              const planStep = activePlan?.selectedIds?.indexOf(c.id);
-              const inPlan = planStep !== undefined && planStep >= 0;
-
-              return (
+        /* ==================== MAIN RAID DASHBOARD (2-COL DESKTOP) ==================== */
+        <div className="raid-dashboard-grid">
+          {/* LEFT COLUMN: Hero Stats, Coins, Streak, Daily Progress, Raid Siren, Chronicle */}
+          <div className="raid-col-left">
+            <section className="panel hero-widget">
+              <div className="hero-top">
                 <button
-                  key={c.id}
                   type="button"
-                  className={`boss-card ${defeated ? 'defeated' : ''} ${inPlan && !defeated ? 'planned' : ''}`}
-                  style={{ '--boss-accent': c.accent, '--boss-glow': c.glow }}
-                  disabled={defeated}
+                  className="avatar-ring-btn"
                   onClick={() => {
                     unlockSound();
                     uiSound();
-                    setChore(c);
+                    setActiveTab('profile');
                   }}
+                  title="Open Hero Profile"
                 >
-                  <div className="boss-thumb-frame">
-                    <img className="boss-thumb-img" src={c.image} alt={c.monster} />
-                    {defeated && <span className="boss-slain-stamp">SLAIN</span>}
-                  </div>
-
-                  <div className="boss-info">
-                    <div className="boss-tags">
-                      {inPlan && !defeated && (
-                        <span className="plan-step-pill">STEP #{planStep + 1}</span>
-                      )}
-                      <span className="element-pill">{c.element}</span>
-                      <span className="rank-tag">
-                        {c.difficulty.toUpperCase()} · {c.estMinutes}m
-                      </span>
+                  <div className="level-ring-wrap" aria-label={`Level ${level}`}>
+                    <svg className="level-ring-svg" viewBox="0 0 68 68">
+                      <defs>
+                        <linearGradient id="xpGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stopColor="#ff6b4a" />
+                          <stop offset="100%" stopColor="#fbbf24" />
+                        </linearGradient>
+                      </defs>
+                      <circle className="level-ring-track" cx="34" cy="34" r={ringRadius} />
+                      <circle
+                        className="level-ring-fill"
+                        cx="34"
+                        cy="34"
+                        r={ringRadius}
+                        strokeDasharray={ringCirc}
+                        strokeDashoffset={ringOffset}
+                      />
+                    </svg>
+                    <div className="level-core">
+                      <small>LVL</small>
+                      <strong>{level}</strong>
                     </div>
-                    <h3 className="boss-name">{c.monster}</h3>
-                    <p className="boss-chore">{c.name}</p>
-                    <p className="boss-taunt">{c.taunt}</p>
-                  </div>
-
-                  <div className="boss-cta">
-                    {defeated ? (
-                      <span className="slain-pill">✓ CLEARED</span>
-                    ) : (
-                      <>
-                        <span className="xp-pill">
-                          +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 {c.coinReward}
-                        </span>
-                        <span className="raid-arrow">RAID →</span>
-                      </>
-                    )}
                   </div>
                 </button>
-              );
-            })}
+
+                <div className="hero-meta">
+                  <div className="hero-rank-row">
+                    <span className="rank-title">{rankTitle}</span>
+                    <div className="hero-badges-right">
+                      <button
+                        type="button"
+                        className="coin-badge-btn"
+                        onClick={() => {
+                          unlockSound();
+                          uiSound();
+                          setActiveTab('shop');
+                        }}
+                        title="Open Coin Shop"
+                      >
+                        🪙 {progress.coins || 0}
+                      </button>
+                      <span className="streak-badge">🔥 {progress.streak}D</span>
+                    </div>
+                  </div>
+                  <div className="xp-bar-track">
+                    <div className="xp-bar-fill" style={{ width: `${levelPct}%` }} />
+                  </div>
+                  <div className="xp-stats-row">
+                    <span>{progress.xp} XP</span>
+                    <span className="diff-badge">
+                      ⚔️ {difficulty.label} (T{difficulty.tier})
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact Companion & Realm Quick Strip */}
+              <div className="hero-companion-strip">
+                <button
+                  type="button"
+                  className="companion-pill"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setActiveTab('pets');
+                  }}
+                >
+                  {activePetDef && activePetStage ? (
+                    <>
+                      <PetIllustration
+                        petId={activePetDef.id}
+                        stageIndex={activePetStage.stageIndex}
+                        accessory={activePetState?.accessory}
+                        size={26}
+                      />
+                      <span>
+                        {activePetDef.name} · Lv.{activePetStage.level}
+                      </span>
+                    </>
+                  ) : (
+                    <span>🐾 Adopt a Pet</span>
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  className="companion-pill"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setActiveTab('kingdom');
+                  }}
+                >
+                  <span>
+                    🏝️ Kingdom ({Object.keys(progress.kingdom?.buildings || {}).length}/6)
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  className="companion-pill hero-mini-avatar"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setActiveTab('profile');
+                  }}
+                  title="View Profile & Trophies"
+                >
+                  <HeroAvatar
+                    skin={progress.equipped?.skin}
+                    accessory={progress.equipped?.accessory}
+                    size={24}
+                  />
+                  <span>🏆 {unlockedAchCount}</span>
+                </button>
+              </div>
+
+              <div className="raid-progress-strip">
+                <div className="raid-pips" aria-label={`${clearedCount} of ${CHORES.length} bosses defeated`}>
+                  {CHORES.map((c) => (
+                    <span
+                      key={c.id}
+                      className={`raid-pip ${progress.done.includes(c.id) ? 'cleared' : ''}`}
+                    />
+                  ))}
+                </div>
+                <span className="raid-count">
+                  {clearedCount} / {CHORES.length} SLAIN
+                </span>
+              </div>
+            </section>
+
+            {chestReady && (
+              <button
+                type="button"
+                className="daily-chest-cta"
+                onClick={() => {
+                  unlockSound();
+                  uiSound();
+                  setShowChest(true);
+                }}
+              >
+                <span className="chest-cta-icon">🎁</span>
+                <div>
+                  <strong>Daily Reward Chest Ready!</strong>
+                  <span>Tap to claim today&apos;s free Gold Coins, XP &amp; loot.</span>
+                </div>
+                <span className="raid-arrow">OPEN →</span>
+              </button>
+            )}
+
+            <Alarm silenced={started} />
+
+            <StoryWidget
+              progress={progress}
+              ready={hydrated}
+              level={level}
+              difficultyLabel={difficulty.label}
+              onSaveStory={(story) => setProgress((p) => saveStory(p, story))}
+            />
           </div>
-        </>
+
+          {/* RIGHT COLUMN: Active Boss Encounters, Chore Progress, Recent Achievements, Rest */}
+          <div className="raid-col-right">
+            {clearedCount === CHORES.length && (
+              <div className="conquered-banner" role="status">
+                <span style={{ fontSize: 28 }}>🏆</span>
+                <div>
+                  <strong>MORNING CONQUERED!</strong>
+                  <span>All {CHORES.length} dawn bosses defeated (+100 🪙 bonus earned).</span>
+                </div>
+              </div>
+            )}
+
+            <div className="section-head">
+              <h2>Active Boss Encounters</h2>
+              <div className="section-head-right">
+                <span>
+                  +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 20–50
+                </span>
+                <button
+                  type="button"
+                  className="btn-micro btn-reset-demo"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setConfirmReset(true);
+                  }}
+                  title="Reset completed bosses to NOT DONE for demo"
+                >
+                  ↻ RESET DEMO
+                </button>
+              </div>
+            </div>
+
+            <div className="boss-list">
+              {orderedChores.map((c) => {
+                const defeated = progress.done.includes(c.id);
+                const planStep = activePlan?.selectedIds?.indexOf(c.id);
+                const inPlan = planStep !== undefined && planStep >= 0;
+
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`boss-card ${defeated ? 'defeated' : ''} ${inPlan && !defeated ? 'planned' : ''}`}
+                    style={{ '--boss-accent': c.accent, '--boss-glow': c.glow }}
+                    disabled={defeated}
+                    onClick={() => {
+                      unlockSound();
+                      uiSound();
+                      setChore(c);
+                    }}
+                  >
+                    <div className="boss-thumb-frame">
+                      <img className="boss-thumb-img" src={c.image} alt={c.monster} />
+                      {defeated && <span className="boss-slain-stamp">SLAIN</span>}
+                    </div>
+
+                    <div className="boss-info">
+                      <div className="boss-tags">
+                        {inPlan && !defeated && (
+                          <span className="plan-step-pill">STEP #{planStep + 1}</span>
+                        )}
+                        <span className="element-pill">{c.element}</span>
+                        <span className="rank-tag">
+                          {c.difficulty.toUpperCase()} · {c.estMinutes}m
+                        </span>
+                      </div>
+                      <h3 className="boss-name">{c.monster}</h3>
+                      <p className="boss-chore">{c.name}</p>
+                      <p className="boss-taunt">{c.taunt}</p>
+                    </div>
+
+                    <div className="boss-cta">
+                      {defeated ? (
+                        <span className="slain-pill">✓ CLEARED</span>
+                      ) : (
+                        <>
+                          <span className="xp-pill">
+                            +{Math.round(150 * difficulty.xpMultiplier)} XP · 🪙 {c.coinReward}
+                          </span>
+                          <span className="raid-arrow">RAID →</span>
+                        </>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+
+            {clearedCount === CHORES.length && (
+              <button
+                type="button"
+                className="take-rest-btn"
+                onClick={() => {
+                  unlockSound();
+                  winSound();
+                  setShowRest(true);
+                }}
+              >
+                💤 TAKE A REST
+              </button>
+            )}
+
+            {/* Recent Achievements & Quick Shortcuts */}
+            <section className="panel recent-achievements-panel">
+              <div className="section-head">
+                <h2>
+                  {unlockedAchCount > 0 ? 'Recent Achievements' : 'Next Trophies to Unlock'}
+                </h2>
+                <button
+                  type="button"
+                  className="btn-micro"
+                  onClick={() => {
+                    unlockSound();
+                    uiSound();
+                    setActiveTab('profile');
+                  }}
+                >
+                  🏆 VIEW ALL ({unlockedAchCount}/{achievementList.length})
+                </button>
+              </div>
+              <div className="recent-ach-grid">
+                {recentAchievements.map((ach) => {
+                  const pct = Math.round((ach.current / ach.target) * 100);
+                  return (
+                    <div key={ach.id} className={`recent-ach-card ${ach.unlocked ? 'unlocked' : ''}`}>
+                      <span className="recent-ach-icon">{ach.unlocked ? ach.icon : '🔒'}</span>
+                      <div className="recent-ach-meta">
+                        <strong>{ach.name}</strong>
+                        <span>{ach.unlocked ? `Unlocked · ${ach.rarity}` : `${ach.current}/${ach.target} (${pct}%)`}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          </div>
+        </div>
       )}
 
       {showReport && (
@@ -683,6 +876,56 @@ export default function Home() {
           rankTitle={RANKS[Math.min(RANKS.length - 1, levelUpCelebration - 1)]}
           onClose={() => setLevelUpCelebration(null)}
         />
+      )}
+      {showRest && <RestModal onClose={() => setShowRest(false)} />}
+      {confirmReset && (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Confirm Reset Demo">
+          <div className="modal-card reset-confirm-card">
+            <div className="modal-head">
+              <div>
+                <span className="element-pill">DEMO CONTROLS</span>
+                <h3>Reset Boss Encounters?</h3>
+              </div>
+              <button
+                type="button"
+                className="btn-close-modal"
+                onClick={() => setConfirmReset(false)}
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <p className="view-sub">
+              This resets all daily chores &amp; bosses back to <strong>NOT DONE</strong> so you can demonstrate battles again. Your XP, Gold Coins, pets, kingdom, streak, and achievements will NOT be deleted.
+            </p>
+            <div className="rest-actions">
+              <button
+                type="button"
+                className="btn-micro"
+                onClick={() => {
+                  unlockSound();
+                  uiSound();
+                  setConfirmReset(false);
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-alarm"
+                onClick={() => {
+                  unlockSound();
+                  uiSound();
+                  setProgress((p) => resetDemoChores(p));
+                  setShowRest(false);
+                  setConfirmReset(false);
+                }}
+              >
+                ↻ Confirm Reset
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </main>
   );

@@ -142,8 +142,9 @@ export default function TeamView({
           </div>
         </>
       ) : (
-        <>
-          <div className="panel active-team-card">
+        <div className="team-workspace-grid">
+          <div className="team-left-col">
+            <div className="panel active-team-card">
             <div className="team-head">
               <span className="team-emblem">{team.emblem}</span>
               <div className="team-meta">
@@ -219,10 +220,32 @@ export default function TeamView({
             </div>
           </div>
 
-          <div className="section-head">
-            <h2>Collective Missions</h2>
-            <span>REWARDS FOR ALL</span>
+          <div className="panel members-panel">
+            <span className="planner-label">SQUAD ROSTER</span>
+            <div className="members-list">
+              <div className="member-row you">
+                <span>⚔️</span>
+                <strong>You (Hero)</strong>
+                <span>+{team.playerChores || 0} chores</span>
+              </div>
+              {(team.members || []).map((mem, idx) => (
+                <div key={idx} className="member-row">
+                  <span>{mem.avatar}</span>
+                  <strong>{mem.name}</strong>
+                  <span>
+                    {mem.role} · Lv.{mem.level}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
+          </div>
+
+          <div className="team-right-col">
+            <div className="section-head">
+              <h2>Collective Missions</h2>
+              <span>REWARDS FOR ALL</span>
+            </div>
 
           <div className="missions-list">
             {missions.map((m) => {
@@ -263,27 +286,8 @@ export default function TeamView({
               );
             })}
           </div>
-
-          <div className="panel members-panel">
-            <span className="planner-label">SQUAD ROSTER</span>
-            <div className="members-list">
-              <div className="member-row you">
-                <span>⚔️</span>
-                <strong>You (Hero)</strong>
-                <span>+{team.playerChores || 0} chores</span>
-              </div>
-              {(team.members || []).map((mem, idx) => (
-                <div key={idx} className="member-row">
-                  <span>{mem.avatar}</span>
-                  <strong>{mem.name}</strong>
-                  <span>
-                    {mem.role} · Lv.{mem.level}
-                  </span>
-                </div>
-              ))}
-            </div>
           </div>
-        </>
+        </div>
       )}
     </section>
   );

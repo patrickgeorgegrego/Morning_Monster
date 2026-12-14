@@ -1,5 +1,7 @@
 import { CHORES } from '../../../lib/chores';
 import { callGeminiJson } from '../../../lib/gemini';
+import { buildParallelSchedule } from '../../../lib/timeCombo';
+import { optimizeHouseholdRoutine } from '../../../lib/householdOptimizer';
 
 const ACCESSORY_IDS = [
   'sock_ears',
@@ -60,32 +62,15 @@ function buildSimulatedStory({ level, streak, doneCount, dateStr }) {
   };
 }
 
-function buildSimulatedPlan({ minutes, energy, doneIds }) {
-  const remaining = CHORES.filter((c) => !doneIds.includes(c.id));
-  const sorted = [...remaining].sort((a, b) => {
-    if (energy === 'low') return a.estMinutes - b.estMinutes;
-    if (energy === 'turbo') return b.estMinutes - a.estMinutes;
-    // normal: quick wins first, then medium
-    return a.estMinutes - b.estMinutes;
+function buildSimulatedPlan({ minutes, energy, doneIds, selectedIds, customDurations }) {
+  const schedule = buildParallelSchedule({
+    availableMinutes: minutes,
+    energy,
+    selectedIds: Array.isArray(selectedIds) && selectedIds.length ? selectedIds : [],
+    customDurations: customDurations || {},
+    doneIds,
   });
-
-  const selectedIds = [];
-  let totalMinutes = 0;
-  for (const c of sorted) {
-    if (totalMinutes + c.estMinutes <= minutes || selectedIds.length === 0) {
-      selectedIds.push(c.id);
-      totalMinutes += c.estMinutes;
-    }
-  }
-  const order = [...selectedIds, ...sorted.map((c) => c.id).filter((id) => !selectedIds.includes(id))];
-  const note =
-    energy === 'low'
-      ? `Low-energy sprint: starting with quick ${sorted[0]?.estMinutes || 2}m wins to build momentum.`
-      : energy === 'turbo'
-        ? `Turbo raid: tackling high-impact bosses first inside your ${minutes}m window.`
-        : `Balanced sequence: packed ${selectedIds.length} boss${selectedIds.length === 1 ? '' : 'es'} into ${totalMinutes}m.`;
-
-  return { selectedIds, order, totalMinutes, note, simulated: true };
+  return { ...schedule, simulated: true };
 }
 
 export async function POST(request) {
@@ -175,65 +160,98 @@ Reply ONLY in JSON:
     }
 
     if (action === 'plan') {
-      const minutes = Math.max(3, Math.min(90, Number(body.minutes) || 15));
+      const minutes = Math.max(5, Math.min(180, Number(body.minutes) || 30));
       const energy = ['low', 'normal', 'turbo'].includes(body.energy) ? body.energy : 'normal';
       const doneIds = Array.isArray(body.doneIds) ? body.doneIds : [];
-      const remaining = CHORES.filter((c) => !doneIds.includes(c.id));
+      const userSelectedIds = Array.isArray(body.selectedIds) ? body.selectedIds : [];
+      const customDurations = body.customDurations && typeof body.customDurations === 'object' ? body.customDurations : {};
 
-      if (remaining.length === 0) {
+      const schedule = buildParallelSchedule({
+        availableMinutes: minutes,
+        energy,
+        selectedIds: userSelectedIds,
+        customDurations,
+        doneIds,
+      });
+
+      if (schedule.timeline.length === 0) {
         return Response.json({
-          selectedIds: [],
-          order: CHORES.map((c) => c.id),
-          totalMinutes: 0,
-          note: 'All bosses are already slain today!',
+          ...schedule,
+          note: 'All selected bosses are already slain today or do not fit in this window!',
           simulated: false,
         });
       }
 
-      const choreListText = remaining
-        .map((c) => `- id: "${c.id}", name: "${c.name}", monster: "${c.monster}", estMinutes: ${c.estMinutes}`)
+      const timelineText = schedule.timeline
+        .map(
+          (t) =>
+            `- ${String(t.startMin).padStart(2, '0')}:00–${String(t.endMin).padStart(2, '0')}:00 [${t.taskType.toUpperCase()}] ${t.name} (${t.durationMin}m)`
+        )
         .join('\n');
 
-      const prompt = `You are an AI morning routine strategist for Morning Raid.
+      const prompt = `You are an AI morning routine strategist for Morning Raid ("Time Combo" parallel chore optimizer).
 The user has ${minutes} minutes available and energy level "${energy}".
-Remaining chores:
-${choreListText}
+Parallel timeline computed (time saved vs sequential: ${schedule.timeSavedMinutes}m):
+${timelineText}
 
-Order ALL remaining chore IDs in "order" from best first-to-last for this energy level (e.g., low energy = easy quick wins first; turbo = toughest/longest first).
-Pick the subset "selectedIds" (in order) whose sum of estMinutes fits best inside ${minutes} minutes (always include at least 1 if possible).
+Write one crisp tactical sentence ("note") motivating the player on how this parallel schedule saves time and respects safety.
 Reply ONLY in JSON:
 {
-  "selectedIds": ["id1", "id2"],
-  "order": ["id1", "id2", "..."],
-  "note": "One crisp tactical sentence explaining this sequence."
+  "note": "string"
 }`;
 
       const res = await callGeminiJson({ prompt });
       if (res.simulated) {
-        return Response.json(buildSimulatedPlan({ minutes, energy, doneIds }));
+        return Response.json({ ...schedule, simulated: true });
       }
 
       const out = res.data || {};
-      const validIds = new Set(remaining.map((c) => c.id));
-      const selectedIds = Array.isArray(out.selectedIds)
-        ? [...new Set(out.selectedIds.filter((id) => validIds.has(id)))]
-        : [];
-      const orderRaw = Array.isArray(out.order)
-        ? out.order.filter((id) => validIds.has(id))
-        : [];
-      const order = [
-        ...new Set([...selectedIds, ...orderRaw, ...remaining.map((c) => c.id)]),
-      ];
-      const totalMinutes = selectedIds.reduce((sum, id) => {
-        const c = CHORES.find((item) => item.id === id);
-        return sum + (c?.estMinutes || 0);
-      }, 0);
-
       return Response.json({
-        selectedIds: selectedIds.length ? selectedIds : [order[0]],
-        order,
-        totalMinutes,
-        note: String(out.note || `Planned ${selectedIds.length} bosses for ${minutes} minutes.`),
+        ...schedule,
+        note: String(out.note || schedule.note),
+        simulated: false,
+      });
+    }
+
+    if (action === 'household') {
+      const tasks = Array.isArray(body.tasks) ? body.tasks : [];
+      const members = Array.isArray(body.members) ? body.members : [];
+      const windowMinutes = Math.max(10, Math.min(360, Number(body.windowMinutes) || 60));
+      const startEpochMs = Number(body.startEpochMs) || Date.now();
+
+      const schedule = optimizeHouseholdRoutine({
+        tasks,
+        members,
+        windowMinutes,
+        startEpochMs,
+        currentOffsetMin: 0,
+      });
+
+      const defaultNote = schedule.feasible
+        ? `All ${schedule.items.length} household tasks finish at ${schedule.projectedFinishClock} (${schedule.bufferMin}m before deadline, saving ${schedule.timeSavedMin}m)!`
+        : `Deadline warning: schedule runs ${schedule.overrunMin}m over (${schedule.projectedFinishClock} vs ${schedule.deadlineClock}). See bottleneck suggestions below.`;
+
+      const summaryLines = schedule.items
+        .map((it) => `- ${it.startClock}-${it.endClock} [${it.memberName}] ${it.name} (${it.durationMin}m, ${it.attentionType})`)
+        .join('\n');
+
+      const prompt = `You are a practical household routine strategist for Morning Raid.
+Deadline window: ${windowMinutes} minutes. Feasible: ${schedule.feasible}. Time saved via parallelism: ${schedule.timeSavedMin}m.
+Schedule:
+${summaryLines}
+Bottlenecks: ${schedule.bottlenecks.join(' | ') || 'None'}
+
+Write one crisp, practical 1-sentence coordination note ("note") for the household.
+Reply ONLY in JSON: { "note": "string" }`;
+
+      const res = await callGeminiJson({ prompt });
+      if (res.simulated) {
+        return Response.json({ schedule, note: defaultNote, simulated: true });
+      }
+      const out = res.data || {};
+      return Response.json({
+        schedule,
+        note: String(out.note || defaultNote),
         simulated: false,
       });
     }

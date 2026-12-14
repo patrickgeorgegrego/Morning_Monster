@@ -60,7 +60,8 @@ export default function KingdomView({ progress, onBuildOrUpgrade }) {
         </div>
       </div>
 
-      <div className="panel island-stage-panel">
+      <div className="kingdom-workspace-grid">
+        <div className="panel island-stage-panel">
         <KingdomIslandSvg
           buildings={buildings}
           unlockedAreas={unlockedAreas}
@@ -75,8 +76,9 @@ export default function KingdomView({ progress, onBuildOrUpgrade }) {
         <p className="island-tap-hint">Tap any plot on the island or select a structure below.</p>
       </div>
 
-      {/* Selected Building Inspector */}
-      <div className="panel building-inspector" style={{ '--item-accent': selected.accent }}>
+      <div className="kingdom-right-col">
+        {/* Selected Building Inspector */}
+        <div className="panel building-inspector" style={{ '--item-accent': selected.accent }}>
         <div className="inspector-head">
           <div className="shop-icon-box">{selected.icon}</div>
           <div className="inspector-title">
@@ -139,6 +141,8 @@ export default function KingdomView({ progress, onBuildOrUpgrade }) {
             </button>
           );
         })}
+      </div>
+      </div>
       </div>
     </section>
   );
