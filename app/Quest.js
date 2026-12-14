@@ -2,12 +2,19 @@
 import { useEffect, useRef, useState } from 'react';
 import Camera from './Camera';
 import MessOverlay, { ACCESSORY_META } from './MessOverlay';
-import { hitSound, missSound, uiSound, winSound } from '../lib/sound';
+import { PetIllustration } from './Artwork';
+import { PETS } from '../lib/gameData';
+import { getPetStage } from '../lib/progress';
+import { coinSound, critSound, hitSound, missSound, uiSound, winSound } from '../lib/sound';
 
 export default function Quest({
   chore,
   difficulty,
   soundOff,
+  activePetId,
+  activePetState,
+  equippedVictory = 'vfx_classic',
+  activeBooster = null,
   onBefore,
   onWin,
   onFail,
@@ -31,16 +38,23 @@ export default function Quest({
   const [voiceOn, setVoiceOn] = useState(true);
 
   const [left, setLeft] = useState(difficulty.questSeconds);
-  const [earned, setEarned] = useState(0);
+  const [rewardInfo, setRewardInfo] = useState(null);
+  const [isCrit, setIsCrit] = useState(false);
+  const [battleBanner, setBattleBanner] = useState('');
   const [strikeKey, setStrikeKey] = useState(0);
   const startedAtRef = useRef(null);
+  const winClaimedRef = useRef(false);
 
   const won = Boolean(result?.same_spot && result.score >= difficulty.winScore);
+  const survived = Boolean(result && !won);
   const damage = result?.same_spot
     ? (result.damage ?? Math.round((result.score / 100) * maxHp))
     : 0;
   const remainingHp = won ? 0 : Math.max(damage > 0 ? 1 : maxHp, maxHp - damage);
   const hpPct = maxHp > 0 ? Math.round((remainingHp / maxHp) * 100) : 100;
+
+  const petDef = activePetId ? PETS.find((p) => p.id === activePetId) : null;
+  const petStage = petDef ? getPetStage(petDef, activePetState) : null;
 
   function speakLine(text) {
     if (
@@ -138,6 +152,8 @@ export default function Quest({
     setBusy(true);
     setError('');
     setResult(null);
+    setIsCrit(false);
+    setBattleBanner('');
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       try {
         window.speechSynthesis.cancel();
@@ -162,26 +178,47 @@ export default function Quest({
       setResult(data);
       if (data.same_spot && data.score > 0) setStrikeKey((k) => k + 1);
 
+      const durationSec = startedAtRef.current
+        ? Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000))
+        : null;
+
       if (data.same_spot && data.score >= difficulty.winScore) {
+        const crit = data.score >= 92 || (durationSec !== null && durationSec <= 120);
+        setIsCrit(crit);
+        setBattleBanner(
+          crit
+            ? chore.battleMessages?.onCrit || 'CRITICAL HIT! Boss obliterated!'
+            : chore.battleMessages?.onVictory || `${chore.monster} vanquished!`
+        );
+
         const baseXp = left > 0 ? 150 : 100;
         const xp = Math.round(baseXp * difficulty.xpMultiplier);
-        const durationSec = startedAtRef.current
-          ? Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000))
-          : null;
-        setEarned(xp);
-        winSound();
-        onWin(xp, {
-          durationSec,
-          score: data.score,
-          damage: data.damage ?? maxHp,
-          diaryEntry: data.diary_entry || chore.defaultDiary,
-          simulated: data.simulated,
-        });
+
+        if (crit) {
+          critSound();
+        } else {
+          winSound();
+        }
+        setTimeout(coinSound, 260);
+
+        if (!winClaimedRef.current) {
+          winClaimedRef.current = true;
+          const events = onWin(xp, {
+            durationSec,
+            score: data.score,
+            damage: data.damage ?? maxHp,
+            diaryEntry: data.diary_entry || chore.defaultDiary,
+            simulated: data.simulated,
+          });
+          setRewardInfo(events || { xpEarned: xp, coinsEarned: chore.coinReward || 20 });
+        }
       } else if (data.same_spot && data.score > 0) {
         hitSound();
+        setBattleBanner(chore.battleMessages?.onHit || 'Direct hit, but the boss holds on!');
         onFail();
       } else {
         missSound();
+        setBattleBanner(chore.battleMessages?.onDefeat || `${chore.monster} dodged your strike!`);
         onFail();
       }
     } catch (e) {
@@ -241,7 +278,11 @@ export default function Quest({
         </div>
       </div>
 
-      <section className={`arena-stage ${damage > 0 && !won ? 'hit' : ''}`}>
+      <section
+        className={`arena-stage ${damage > 0 && !won ? 'hit' : ''} ${
+          survived ? 'boss-survived' : ''
+        } ${won ? `victory-stage ${equippedVictory}` : ''} ${isCrit ? 'crit-flash' : ''}`}
+      >
         <div className="arena-header">
           <div className="boss-title-block">
             <div className="boss-tags">
@@ -249,6 +290,7 @@ export default function Quest({
               <span className="rank-tag">
                 {chore.rank} · {difficulty.label}
               </span>
+              <span className="coin-mini-pill">🪙 {chore.coinReward}</span>
             </div>
             <h2>{won ? `${chore.monster} Defeated!` : chore.monster}</h2>
           </div>
@@ -271,7 +313,15 @@ export default function Quest({
           </button>
         )}
 
-        <div className={`boss-visual-wrap ${won ? 'dead' : damage > 0 ? 'hit' : ''}`}>
+        {/* Boss-Specific Battle Message */}
+        {battleBanner && (
+          <div className={`battle-log-banner ${won ? 'win' : survived ? 'fail' : ''}`}>
+            {isCrit && <span className="crit-tag">⚡ CRIT!</span>}
+            <span>{battleBanner}</span>
+          </div>
+        )}
+
+        <div className={`boss-visual-wrap ${won ? 'dead' : damage > 0 ? 'hit' : ''} ${survived ? 'defeat-taunt' : ''}`}>
           <svg className="sigil-ring" viewBox="0 0 220 220" fill="none" aria-hidden="true">
             <circle
               cx="110"
@@ -301,20 +351,40 @@ export default function Quest({
           {/* Mess Monster SVG Attachments */}
           {!won && <MessOverlay accessories={accessories} accent={chore.accent} />}
 
+          {/* Active Companion Pet cheering in the arena */}
+          {petDef && petStage && (
+            <div className={`arena-pet-companion ${won ? 'cheering' : ''}`} title={`${petDef.name} cheering you on!`}>
+              <PetIllustration
+                petId={petDef.id}
+                stageIndex={petStage.stageIndex}
+                accessory={activePetState?.accessory}
+                size={48}
+              />
+            </div>
+          )}
+
           {strikeKey > 0 && (
             <svg
               key={`slash-${strikeKey}`}
-              className="slash-vfx"
+              className={`slash-vfx ${isCrit ? 'crit' : ''}`}
               viewBox="0 0 200 200"
               fill="none"
               aria-hidden="true"
             >
               <path
                 d="M28 164 C74 108, 118 66, 174 28"
-                stroke="#fff7ed"
-                strokeWidth="7"
+                stroke={isCrit ? '#fde047' : '#fff7ed'}
+                strokeWidth={isCrit ? '9' : '7'}
                 strokeLinecap="round"
               />
+              {isCrit && (
+                <path
+                  d="M36 36 C84 82, 124 122, 168 168"
+                  stroke="#ff476f"
+                  strokeWidth="6"
+                  strokeLinecap="round"
+                />
+              )}
               <path
                 d="M28 164 C74 108, 118 66, 174 28"
                 stroke={chore.accent}
@@ -326,13 +396,34 @@ export default function Quest({
           )}
 
           {strikeKey > 0 && damage > 0 && (
-            <div key={`dmg-${strikeKey}`} className="damage-pop">
-              -{damage} DMG!
+            <div key={`dmg-${strikeKey}`} className={`damage-pop ${isCrit ? 'crit' : ''}`}>
+              {isCrit ? `CRIT -${damage}!` : `-${damage} DMG!`}
             </div>
           )}
 
-          {won && <div className="slain-banner-overlay">BOSS VANQUISHED</div>}
+          {won && (
+            <div className={`slain-banner-overlay ${equippedVictory}`}>
+              {equippedVictory === 'vfx_meteor'
+                ? '☄️ METEOR VANQUISH'
+                : equippedVictory === 'vfx_nova'
+                  ? '💠 EMERALD NOVA'
+                  : equippedVictory === 'vfx_supernova'
+                    ? '🌠 SUPERNOVA CLEAR'
+                    : 'BOSS VANQUISHED'}
+            </div>
+          )}
         </div>
+
+        {/* Victory Coin & XP Pop Burst */}
+        {won && rewardInfo && (
+          <div className="victory-loot-burst" role="status">
+            <span className="loot-pop xp">+{rewardInfo.xpEarned} XP</span>
+            <span className="loot-pop coin">+{rewardInfo.coinsEarned} 🪙</span>
+            {rewardInfo.petXpEarned > 0 && (
+              <span className="loot-pop pet">+{rewardInfo.petXpEarned} PET XP</span>
+            )}
+          </div>
+        )}
 
         {/* Mess Monster Trait Chips */}
         {accessories.length > 0 && !won && (
@@ -366,11 +457,11 @@ export default function Quest({
           <div className="hp-hint">
             <span>Clear {difficulty.winScore}%+ to slay</span>
             <span>
-              {won
-                ? `+${earned} XP earned`
+              {won && rewardInfo
+                ? `+${rewardInfo.xpEarned} XP · +${rewardInfo.coinsEarned} 🪙`
                 : `Reward: ${Math.round(100 * difficulty.xpMultiplier)}–${Math.round(
                     150 * difficulty.xpMultiplier
-                  )} XP`}
+                  )} XP · 🪙 ${chore.coinReward}${activeBooster ? ` (${activeBooster.multiplier}x XP)` : ''}`}
             </span>
           </div>
         </div>
@@ -447,7 +538,7 @@ export default function Quest({
                   {!result.same_spot
                     ? 'Different Spot Detected!'
                     : won
-                      ? `Victory · +${earned} XP`
+                      ? `Victory · +${rewardInfo?.xpEarned || 0} XP · +${rewardInfo?.coinsEarned || 0} 🪙`
                       : 'The Boss Survived'}
                 </strong>
                 <span className="dmg-chip">
@@ -455,6 +546,23 @@ export default function Quest({
                 </span>
               </div>
               <p className="verdict-comment">{result.comment}</p>
+
+              {/* Victory Breakdown */}
+              {won && rewardInfo && (
+                <div className="victory-breakdown">
+                  <span>⚔️ Damage Dealt: {damage} HP</span>
+                  <span>🪙 Chore Bounty: +{rewardInfo.choreCoins}</span>
+                  {rewardInfo.allBossesBonus > 0 && (
+                    <span>👑 All Daily Bosses Bonus: +{rewardInfo.allBossesBonus} 🪙</span>
+                  )}
+                  {rewardInfo.streakMilestoneBonus > 0 && (
+                    <span>🔥 Streak Milestone Bonus: +{rewardInfo.streakMilestoneBonus} 🪙</span>
+                  )}
+                  {rewardInfo.boosterBonusXp > 0 && (
+                    <span>🧪 XP Booster Bonus: +{rewardInfo.boosterBonusXp} XP</span>
+                  )}
+                </div>
+              )}
 
               {/* AI Coach Feedback */}
               {result.coach_tip && (
