@@ -56,7 +56,7 @@ http.createServer((req, res) => {
     }
   }
 
-  let filePath = path.join(ROOT, url.pathname === '/' ? 'Morning_Monsters.html' : url.pathname);
+  let filePath = path.join(ROOT, url.pathname === '/' ? (fs.existsSync(path.join(ROOT, 'index.html')) ? 'index.html' : 'Morning_Monsters.html') : url.pathname);
   if (!filePath.startsWith(ROOT) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     return send(res, 404, 'Not found', 'text/plain');
   }
